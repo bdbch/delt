@@ -1,14 +1,14 @@
 ---
 title: Command Reference
-description: Complete reference for all rivet commands and their options
+description: Complete reference for all delt commands and their options
 ---
 
-## `rivet init`
+## `delt init`
 
-Initialize rivet configuration in your project.
+Initialize delt configuration in your project.
 
 ```bash
-rivet init [OPTIONS]
+delt init [OPTIONS]
 ```
 
 **Options:**
@@ -16,7 +16,7 @@ rivet init [OPTIONS]
 | Option                | Description                                  |
 | --------------------- | -------------------------------------------- |
 | `--force`             | Overwrite existing config                    |
-| `--release-dir <DIR>` | Custom release directory (default: `.rivet`) |
+| `--release-dir <DIR>` | Custom release directory (default: `.delt`) |
 | `--non-interactive`   | Skip the config wizard and use defaults      |
 
 **Interactive mode** (default): walks you through all config options step by step via a terminal wizard:
@@ -34,12 +34,12 @@ rivet init [OPTIONS]
 
 ---
 
-## `rivet new`
+## `delt new`
 
 Create a new release file describing version bumps for one or more packages.
 
 ```bash
-rivet new [OPTIONS]
+delt new [OPTIONS]
 ```
 
 **Interactive mode** (no flags): select packages from your workspace, choose one bump type for all, enter summary + optional details.
@@ -47,8 +47,8 @@ rivet new [OPTIONS]
 **Non-interactive mode:**
 
 ```bash
-rivet new --package @scope/core:patch --summary "Fix bug"
-rivet new \
+delt new --package @scope/core:patch --summary "Fix bug"
+delt new \
   --package @scope/core:patch \
   --package @scope/react:minor \
   --summary "Improve editor behavior"
@@ -84,12 +84,12 @@ Files use random descriptive names like `a3f2-calm-fox.md`.
 
 ---
 
-## `rivet status`
+## `delt status`
 
 Show pending release files and their calculated version bumps.
 
 ```bash
-rivet status
+delt status
 ```
 
 Displays:
@@ -100,12 +100,12 @@ Displays:
 
 ---
 
-## `rivet bump`
+## `delt bump`
 
 Consume all pending release files and apply version bumps.
 
 ```bash
-rivet bump [--dry-run] [--archive]
+delt bump [--dry-run] [--archive]
 ```
 
 **Options:**
@@ -113,7 +113,7 @@ rivet bump [--dry-run] [--archive]
 | Option      | Description                                                          |
 | ----------- | -------------------------------------------------------------------- |
 | `--dry-run` | Preview changes without writing anything                             |
-| `--archive` | Move consumed release files to `.rivet/archive/` instead of deleting |
+| `--archive` | Move consumed release files to `.delt/archive/` instead of deleting |
 
 **Process:**
 
@@ -125,19 +125,19 @@ rivet bump [--dry-run] [--archive]
 6. Update `package.json` versions
 7. Update internal dependency ranges in dependent packages
 8. Generate or update `CHANGELOG.md` files
-9. Save release plan for `rivet release`
+9. Save release plan for `delt release`
 10. Consume release files (delete or archive)
 
 **Safety**: read everything → validate → compute plan → write files. If anything fails, nothing is written.
 
 ---
 
-## `rivet check`
+## `delt check`
 
 CI-friendly status check. Designed for release pipelines.
 
 ```bash
-rivet check [--json]
+delt check [--json]
 ```
 
 **Exit codes:**
@@ -154,24 +154,24 @@ Use `--json` for automation. It prints one of `pending_releases`, `ready_to_rele
 
 ```yaml
 # After merging a PR with release files:
-rivet check     # exits 0
-rivet bump      # applies bumps, creates releaseplan.txt
+delt check     # exits 0
+delt bump      # applies bumps, creates releaseplan.txt
 git commit -am "chore: bump versions"
 git push
 
 # Then trigger publish step:
-rivet check     # exits 1 (ReadyToRelease)
-rivet release   # publishes to npm
+delt check     # exits 1 (ReadyToRelease)
+delt release   # publishes to npm
 ```
 
 ---
 
-## `rivet release`
+## `delt release`
 
 Publish bumped packages to npm.
 
 ```bash
-rivet release [--dry-run] [--tag <TAG>]
+delt release [--dry-run] [--tag <TAG>]
 ```
 
 **Options:**
@@ -181,7 +181,7 @@ rivet release [--dry-run] [--tag <TAG>]
 | `--dry-run` | Preview without publishing             |
 | `--tag`     | Override npm dist-tag for all packages |
 
-Reads `.rivet/releaseplan.txt` — a plain text list of package names, one per line, alphabetically sorted. This file is created by `rivet bump`.
+Reads `.delt/releaseplan.txt` — a plain text list of package names, one per line, alphabetically sorted. This file is created by `delt bump`.
 
 **Behavior:**
 
@@ -198,29 +198,29 @@ Reads `.rivet/releaseplan.txt` — a plain text list of package names, one per l
 After successful publishing, `releaseplan.txt` is removed.
 
 ```bash
-rivet release --dry-run        # preview
-rivet release                   # publish everything
-rivet release --tag next        # override dist-tag for all packages
+delt release --dry-run        # preview
+delt release                   # publish everything
+delt release --tag next        # override dist-tag for all packages
 ```
 
 ---
 
-## `rivet pre`
+## `delt pre`
 
 Manage pre-release mode for packages.
 
 ```bash
-rivet pre [SUBCOMMAND]
+delt pre [SUBCOMMAND]
 ```
 
 **Interactive mode** (no subcommand): select packages from a list, then enter a tag name (defaults to `beta`).
 
-### `rivet pre enter`
+### `delt pre enter`
 
 Enter pre-release mode for one or more packages.
 
 ```bash
-rivet pre enter <TAG> --package <PATTERN> [OPTIONS]
+delt pre enter <TAG> --package <PATTERN> [OPTIONS]
 ```
 
 | Flag               | Description                                                               |
@@ -230,37 +230,37 @@ rivet pre enter <TAG> --package <PATTERN> [OPTIONS]
 
 ```bash
 # Enter beta for a single package
-rivet pre enter beta --package @scope/pkg-c
+delt pre enter beta --package @scope/pkg-c
 
 # Enter beta for multiple packages
-rivet pre enter beta --package @scope/pkg-c --package @scope/pkg-d
+delt pre enter beta --package @scope/pkg-c --package @scope/pkg-d
 
 # Enter beta using a glob pattern
-rivet pre enter beta --package "@scope/pre-*"
+delt pre enter beta --package "@scope/pre-*"
 
 # Migrate from one tag to another
-rivet pre enter rc --package @scope/pkg-c --force
+delt pre enter rc --package @scope/pkg-c --force
 ```
 
-### `rivet pre exit`
+### `delt pre exit`
 
 Exit pre-release mode for one or more packages.
 
 ```bash
-rivet pre exit --package <PATTERN>
+delt pre exit --package <PATTERN>
 ```
 
 ```bash
-rivet pre exit --package @scope/pkg-c
-rivet pre exit --package "@scope/pre-*"
+delt pre exit --package @scope/pkg-c
+delt pre exit --package "@scope/pre-*"
 ```
 
-### `rivet pre status`
+### `delt pre status`
 
 Show the current pre-release state for all packages.
 
 ```bash
-rivet pre status
+delt pre status
 ```
 
 **Package name resolution** works across all `pre` subcommands:
@@ -289,7 +289,7 @@ Multiple bumps for the same package: **major > minor > patch**. If a package rec
 
 ## Internal dependency updates
 
-rivet updates dependency ranges in `dependencies`, `devDependencies`, `peerDependencies`, and `optionalDependencies`:
+delt updates dependency ranges in `dependencies`, `devDependencies`, `peerDependencies`, and `optionalDependencies`:
 
 | Original           | Updated            |
 | ------------------ | ------------------ |
@@ -301,7 +301,7 @@ rivet updates dependency ranges in `dependencies`, `devDependencies`, `peerDepen
 | `workspace:~`      | `workspace:~`      |
 | `workspace:^1.2.3` | `workspace:^1.2.4` |
 
-rivet uses range intelligence to avoid false matches — it will not match `^1.2.3` inside `^1.2.30` when updating to `1.2.4`.
+delt uses range intelligence to avoid false matches — it will not match `^1.2.3` inside `^1.2.30` when updating to `1.2.4`.
 
 ## Exit codes
 

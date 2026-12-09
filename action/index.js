@@ -20,7 +20,7 @@ function setOutput(name, value) {
   if (!outputFile) return
 
   const serialized = typeof value === 'string' ? value : JSON.stringify(value)
-  return appendFile(outputFile, `${name}<<RIVET_OUTPUT\n${serialized}\nRIVET_OUTPUT\n`)
+  return appendFile(outputFile, `${name}<<DELT_OUTPUT\n${serialized}\nDELT_OUTPUT\n`)
 }
 
 function info(message) {
@@ -198,11 +198,11 @@ async function extractChangelogFromDiff(cwd) {
   return ''
 }
 
-const PR_INTRO = 'This PR was opened by the [Rivet Release](https://github.com/bdbch/rivet) GitHub action. When you\'re ready to do a release, you can merge this and the new versions will be published.'
+const PR_INTRO = 'This PR was opened by the [Delt Release](https://github.com/bdbch/delt) GitHub action. When you\'re ready to do a release, you can merge this and the new versions will be published.'
 
 function generatePullRequestBody(changelogContent) {
   if (!changelogContent || !changelogContent.trim()) {
-    return 'This PR was created automatically by Rivet.'
+    return 'This PR was created automatically by Delt.'
   }
   return `${PR_INTRO}\n\n---\n\n## Release Notes\n\n${changelogContent}`
 }
@@ -256,7 +256,7 @@ async function main() {
     process.env.GITHUB_EVENT_NAME &&
     !['push', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME)
   ) {
-    info(`Skipping Rivet release action for ${process.env.GITHUB_EVENT_NAME} event`)
+    info(`Skipping Delt release action for ${process.env.GITHUB_EVENT_NAME} event`)
     return
   }
 
@@ -264,9 +264,9 @@ async function main() {
   const repository = process.env.GITHUB_REPOSITORY
   if (!repository) throw new Error('GITHUB_REPOSITORY must be set to owner/name')
   const baseBranch = getInput('base-branch', process.env.GITHUB_REF_NAME || 'main')
-  const branch = getInput('branch', 'rivet-release')
-  const checkCommand = getInput('check', 'pnpm exec rivet check --json')
-  const versionCommand = getInput('version', 'pnpm exec rivet bump')
+  const branch = getInput('branch', 'delt-release')
+  const checkCommand = getInput('check', 'pnpm exec delt check --json')
+  const versionCommand = getInput('version', 'pnpm exec delt bump')
   const publishCommand = getInput('publish')
   const check = await run(checkCommand, cwd, true)
   const output = `${check.stdout}\n${check.stderr}`
@@ -296,7 +296,7 @@ async function main() {
       token,
     })
     if (!changed) {
-      info('Rivet found release files, but the version command produced no changes.')
+      info('Delt found release files, but the version command produced no changes.')
       return
     }
 
@@ -311,29 +311,29 @@ async function main() {
       token,
     })
     await setOutput('pull-request-number', String(number))
-    info(`Created or updated Rivet version PR #${number}`)
+    info(`Created or updated Delt version PR #${number}`)
     return
   }
 
   if (status === 'ready_to_release' || output.includes('Release plan exists')) {
     await setOutput('has-release', 'true')
     if (!publishCommand) {
-      info('Rivet has a release plan, but no publish command was configured.')
+      info('Delt has a release plan, but no publish command was configured.')
       return
     }
     await configureNpmAuth()
     await run(publishCommand, cwd)
     await setOutput('published', 'true')
-    info('Rivet published the prepared release.')
+    info('Delt published the prepared release.')
     return
   }
 
   if (check.exitCode !== 0) {
-    throw new Error(`Rivet check failed with exit code ${check.exitCode}.`)
+    throw new Error(`Delt check failed with exit code ${check.exitCode}.`)
   }
 
   await setOutput('has-release', 'false')
-  info('No Rivet release files or release plan found.')
+  info('No Delt release files or release plan found.')
 }
 
 if (require.main === module) {

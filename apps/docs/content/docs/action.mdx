@@ -1,12 +1,12 @@
 ---
 title: GitHub Action
-description: Create version pull requests and publish Rivet releases from GitHub Actions
+description: Create version pull requests and publish Delt releases from GitHub Actions
 ---
 
-Rivet provides a GitHub Action that automates the release workflow:
+Delt provides a GitHub Action that automates the release workflow:
 
 1. Release files are merged into `main`.
-2. The Action runs `rivet bump` on a release branch and opens or updates a version pull request.
+2. The Action runs `delt bump` on a release branch and opens or updates a version pull request.
 3. After the version pull request is merged, the Action sees the release plan and runs the publish command.
 
 This keeps version changes and changelogs reviewable before anything is published.
@@ -16,7 +16,7 @@ This keeps version changes and changelogs reviewable before anything is publishe
 Create `.github/workflows/release.yml`:
 
 ```yaml
-name: Rivet Release
+name: Delt Release
 
 on:
   push:
@@ -42,9 +42,9 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - uses: bdbch/rivet@v1
+      - uses: bdbch/delt@v1
         with:
-          publish: pnpm build && pnpm exec rivet release
+          publish: pnpm build && pnpm exec delt release
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 ```
@@ -53,13 +53,13 @@ The `GITHUB_TOKEN` must be allowed to write repository contents and pull request
 
 ## Native Builds
 
-The Action does not guess how a repository builds its packages. The `publish` input is a shell command, so it can build native artifacts before calling `rivet release`:
+The Action does not guess how a repository builds its packages. The `publish` input is a shell command, so it can build native artifacts before calling `delt release`:
 
 ```yaml
 with:
   publish: |
     pnpm build:native
-    pnpm exec rivet release
+    pnpm exec delt release
 ```
 
 The command only runs after a version pull request has been merged and a release plan exists.
@@ -69,23 +69,23 @@ The command only runs after a version pull request has been merged and a release
 | Input            | Default                        | Description                                      |
 | ---------------- | ------------------------------ | ------------------------------------------------ |
 | `github-token`   | `${{ github.token }}`          | Token for branches and pull requests             |
-| `cwd`            | `.`                            | Working directory containing Rivet configuration |
+| `cwd`            | `.`                            | Working directory containing Delt configuration |
 | `base-branch`    | Triggering branch              | Target branch for the version pull request       |
-| `branch`         | `rivet-release`                | Version pull request branch                      |
-| `check`          | `pnpm exec rivet check --json` | Release state command                            |
-| `version`        | `pnpm exec rivet bump`         | Version and changelog command                    |
+| `branch`         | `delt-release`                | Version pull request branch                      |
+| `check`          | `pnpm exec delt check --json` | Release state command                            |
+| `version`        | `pnpm exec delt bump`         | Version and changelog command                    |
 | `publish`        | none                           | Build and publish command                        |
 | `commit-message` | `chore: version packages`      | Version branch commit message                    |
 | `pr-title`       | `chore: version packages`      | Version pull request title                       |
 
-Use `check --json` for custom check commands. Rivet returns `pending_releases`, `ready_to_release`, or `nothing_to_release`.
+Use `check --json` for custom check commands. Delt returns `pending_releases`, `ready_to_release`, or `nothing_to_release`.
 
 ## Action Versions
 
-The Action is consumed directly from the Rivet repository; Marketplace publication is optional. The `Release GitHub Action` workflow creates immutable version tags and updates the major compatibility tag:
+The Action is consumed directly from the Delt repository; Marketplace publication is optional. The `Release GitHub Action` workflow creates immutable version tags and updates the major compatibility tag:
 
 ```yaml
-- uses: bdbch/rivet@v1
+- uses: bdbch/delt@v1
 ```
 
 For stricter supply-chain pinning, replace `v1` with the commit SHA from a specific action release.

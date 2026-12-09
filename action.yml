@@ -1,5 +1,5 @@
-name: Rivet Release
-description: Create and update a Rivet version pull request, then publish after it is merged.
+name: Delt Release
+description: Create and update a Delt version pull request, then publish after it is merged.
 author: bdbch
 
 inputs:
@@ -8,7 +8,7 @@ inputs:
     required: false
     default: ${{ github.token }}
   cwd:
-    description: Working directory containing the Rivet configuration.
+    description: Working directory containing the Delt configuration.
     required: false
     default: .
   base-branch:
@@ -18,15 +18,15 @@ inputs:
   branch:
     description: Branch used for the version pull request.
     required: false
-    default: rivet-release
+    default: delt-release
   check:
-    description: Command used to determine whether Rivet needs versioning or publishing.
+    description: Command used to determine whether Delt needs versioning or publishing.
     required: false
-    default: pnpm exec rivet check --json
+    default: pnpm exec delt check --json
   version:
-    description: Command that consumes Rivet release files and creates the release plan.
+    description: Command that consumes Delt release files and creates the release plan.
     required: false
-    default: pnpm exec rivet bump
+    default: pnpm exec delt bump
   publish:
     description: Command that builds and publishes packages after the version PR is merged.
     required: false
@@ -47,7 +47,7 @@ outputs:
   published:
     description: Whether the publish command ran successfully.
   has-release:
-    description: Whether Rivet found release files or a release plan.
+    description: Whether Delt found release files or a release plan.
   pull-request-number:
     description: Number of the created or updated version pull request.
 

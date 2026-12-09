@@ -1,13 +1,13 @@
 ---
 title: Pre-releases
-description: Manage alpha, beta, and rc releases with rivet
+description: Manage alpha, beta, and rc releases with delt
 ---
 
-rivet has built-in support for pre-release versions (alpha, beta, rc, or any tag you define). Pre-release versions are useful for testing changes before a stable release.
+delt has built-in support for pre-release versions (alpha, beta, rc, or any tag you define). Pre-release versions are useful for testing changes before a stable release.
 
 ## How it works
 
-When a package is in pre-release mode, `rivet bump` produces versions like `1.2.4-beta.1` instead of `1.2.4`. The pre-release tag is also used as the npm dist-tag during `rivet release`.
+When a package is in pre-release mode, `delt bump` produces versions like `1.2.4-beta.1` instead of `1.2.4`. The pre-release tag is also used as the npm dist-tag during `delt release`.
 
 ## Configuration
 
@@ -15,7 +15,7 @@ You can configure pre-release mode in two ways:
 
 ### Via config file
 
-Add `preMode` entries to your `.rivet/config.json`:
+Add `preMode` entries to your `.delt/config.json`:
 
 ```json
 {
@@ -53,22 +53,22 @@ Use the `pre` command for interactive management:
 
 ```bash
 # Interactive: select packages and enter a tag
-rivet pre
+delt pre
 
 # Enter pre-release mode
-rivet pre enter beta --package @scope/pkg-c
-rivet pre enter beta --package @scope/pkg-c --package @scope/pkg-d
-rivet pre enter beta --package "@scope/pre-*"
+delt pre enter beta --package @scope/pkg-c
+delt pre enter beta --package @scope/pkg-c --package @scope/pkg-d
+delt pre enter beta --package "@scope/pre-*"
 
 # Migrate from one tag to another
-rivet pre enter rc --package @scope/pkg-c --force
+delt pre enter rc --package @scope/pkg-c --force
 
 # Exit pre-release mode
-rivet pre exit --package @scope/pkg-c
-rivet pre exit --package "@scope/pre-*"
+delt pre exit --package @scope/pkg-c
+delt pre exit --package "@scope/pre-*"
 
 # Show current status
-rivet pre status
+delt pre status
 ```
 
 Package name resolution supports:
@@ -80,7 +80,7 @@ Package name resolution supports:
 
 ## Version behavior
 
-When `rivet bump` runs, pre-release versions are computed as follows:
+When `delt bump` runs, pre-release versions are computed as follows:
 
 | Current version | Bump  | Result         |
 | --------------- | ----- | -------------- |
@@ -99,7 +99,7 @@ Key behaviors:
 
 ## State file
 
-Pre-release state is stored in `.rivet/pre.json`:
+Pre-release state is stored in `.delt/pre.json`:
 
 ```json
 {
@@ -108,11 +108,11 @@ Pre-release state is stored in `.rivet/pre.json`:
 }
 ```
 
-This file is managed automatically during `rivet bump`.
+This file is managed automatically during `delt bump`.
 
 ### Atomic counters
 
-The pre-release counter is **only saved after all file writes succeed**. If `rivet bump` fails partway through, the counter does not increment. This means a retry produces the same pre-release version — no wasted pre-release numbers.
+The pre-release counter is **only saved after all file writes succeed**. If `delt bump` fails partway through, the counter does not increment. This means a retry produces the same pre-release version — no wasted pre-release numbers.
 
 ## Publishing
 
@@ -120,17 +120,17 @@ Pre-release versions are published with the appropriate npm dist-tag:
 
 ```bash
 # Automatically uses the pre-release tag (e.g., --tag beta)
-rivet release
+delt release
 
 # Override the dist-tag
-rivet release --tag next
+delt release --tag next
 ```
 
-If a package has a pre-release version like `2.0.0-rc.1`, rivet publishes with `--tag rc` automatically.
+If a package has a pre-release version like `2.0.0-rc.1`, delt publishes with `--tag rc` automatically.
 
 ## Mixed pre-release and stable
 
-A single `rivet bump` can handle both pre-release and stable packages:
+A single `delt bump` can handle both pre-release and stable packages:
 
 - Pre-release packages get their tagged versions
 - Stable packages get normal versions

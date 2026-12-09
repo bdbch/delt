@@ -1,11 +1,11 @@
-# Rivet GitHub Action
+# Delt GitHub Action
 
-The action creates or updates a version pull request when `.rivet/` contains release files. The pull request body is automatically generated from the changelog entries so reviewers can see all changes at a glance. After the pull request is merged, the action sees `.rivet/releaseplan.txt` and runs the configured publish command.
+The action creates or updates a version pull request when `.delt/` contains release files. The pull request body is automatically generated from the changelog entries so reviewers can see all changes at a glance. After the pull request is merged, the action sees `.delt/releaseplan.txt` and runs the configured publish command.
 
 ## Workflow
 
 ```yaml
-name: Rivet Release
+name: Delt Release
 
 on:
   push:
@@ -31,10 +31,10 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - uses: bdbch/rivet@v1
+      - uses: bdbch/delt@v1
         with:
-          # Build native artifacts before `rivet release` in real projects.
-          publish: pnpm build && pnpm exec rivet release
+          # Build native artifacts before `delt release` in real projects.
+          publish: pnpm build && pnpm exec delt release
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 ```
@@ -43,8 +43,8 @@ The action itself cannot infer how a consuming monorepo builds native artifacts.
 
 The default commands are:
 
-- `pnpm exec rivet check --json`
-- `pnpm exec rivet bump`
+- `pnpm exec delt check --json`
+- `pnpm exec delt bump`
 - no publish command unless `publish` is configured
 
 By default, the Action uses the branch that triggered the workflow as its base branch. Use `cwd`, `base-branch`, `branch`, `check`, `version`, `commit-message`, and `pr-title` to adapt it to a different repository layout or release policy. The pull request body is always generated from the changelog diff and does not need to be configured.
@@ -60,7 +60,7 @@ The action is consumed directly from this repository; Marketplace publication is
 Consumers can use the major tag:
 
 ```yaml
-- uses: bdbch/rivet@v1
+- uses: bdbch/delt@v1
 ```
 
 For maximum supply-chain pinning, use the commit SHA from the action release instead.

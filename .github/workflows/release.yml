@@ -57,21 +57,21 @@ jobs:
         uses: ./
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          branch: rivet-release
-          check: cargo run --release --bin rivet -- check --json
-          version: cargo run --release --bin rivet -- bump
+          branch: delt-release
+          check: cargo run --release --bin delt -- check --json
+          version: cargo run --release --bin delt -- bump
           publish: |
             set -euo pipefail
-            pnpm --dir packages/rivet exec napi build --target x86_64-unknown-linux-gnu --release -x
-            pnpm --dir packages/rivet exec napi build --target x86_64-pc-windows-msvc --release -x
-            pnpm --dir packages/rivet exec napi build --target x86_64-apple-darwin --release -x
-            pnpm --dir packages/rivet exec napi build --target aarch64-apple-darwin --release -x
-            cd packages/rivet
+            pnpm --dir packages/delt exec napi build --target x86_64-unknown-linux-gnu --release -x
+            pnpm --dir packages/delt exec napi build --target x86_64-pc-windows-msvc --release -x
+            pnpm --dir packages/delt exec napi build --target x86_64-apple-darwin --release -x
+            pnpm --dir packages/delt exec napi build --target aarch64-apple-darwin --release -x
+            cd packages/delt
             pnpm exec napi create-npm-dirs
-            cp ../../target/x86_64-unknown-linux-gnu/release/librivet.so npm/linux-x64-gnu/rivet-native.linux-x64-gnu.node
-            cp ../../target/x86_64-apple-darwin/release/librivet.dylib npm/darwin-x64/rivet-native.darwin-x64.node
-            cp ../../target/aarch64-apple-darwin/release/librivet.dylib npm/darwin-arm64/rivet-native.darwin-arm64.node
-            cp ../../target/x86_64-pc-windows-msvc/release/rivet.dll npm/win32-x64-msvc/rivet-native.win32-x64-msvc.node
+            cp ../../target/x86_64-unknown-linux-gnu/release/libdelt.so npm/linux-x64-gnu/delt-native.linux-x64-gnu.node
+            cp ../../target/x86_64-apple-darwin/release/libdelt.dylib npm/darwin-x64/delt-native.darwin-x64.node
+            cp ../../target/aarch64-apple-darwin/release/libdelt.dylib npm/darwin-arm64/delt-native.darwin-arm64.node
+            cp ../../target/x86_64-pc-windows-msvc/release/delt.dll npm/win32-x64-msvc/delt-native.win32-x64-msvc.node
 
             VERSION="$(node -p "require('./package.json').version")"
             DIST_TAG="$(node -p "const version = require('./package.json').version; const pre = version.split('-')[1]; pre ? pre.split('.')[0] : 'latest'")"
@@ -84,7 +84,7 @@ jobs:
             fi
 
             cd ../..
-            cargo run --release --bin rivet -- release
+            cargo run --release --bin delt -- release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_CONFIG_IGNORE_SCRIPTS: true

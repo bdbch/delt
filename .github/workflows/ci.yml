@@ -59,23 +59,23 @@ jobs:
           cargo clippy --workspace
 
       - name: Build Linux x64
-        working-directory: packages/rivet
+        working-directory: packages/delt
         run: pnpm exec napi build --target x86_64-unknown-linux-gnu --release -x
 
       - name: Build Windows x64
-        working-directory: packages/rivet
+        working-directory: packages/delt
         run: pnpm exec napi build --target x86_64-pc-windows-msvc --release -x
 
       - name: Build macOS x64
-        working-directory: packages/rivet
+        working-directory: packages/delt
         run: pnpm exec napi build --target x86_64-apple-darwin --release -x
 
       - name: Build macOS ARM64
-        working-directory: packages/rivet
+        working-directory: packages/delt
         run: pnpm exec napi build --target aarch64-apple-darwin --release -x
 
       - name: Build CLI
-        run: cargo build --release --bin rivet
+        run: cargo build --release --bin delt
 
       - name: Test
         run: cargo test --workspace

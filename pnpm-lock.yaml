@@ -82,7 +82,7 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
-  packages/rivet:
+  packages/delt:
     devDependencies:
       '@emnapi/core':
         specifier: ^1.5.0
@@ -121,16 +121,16 @@ importers:
         specifier: 1.10.0
         version: 1.10.0(@types/node@25.9.1)(@vitest/ui@5.1.2(vitest@5.1.2))(esbuild@0.28.0)(jiti@2.7.0)(typescript@6.0.3)
     optionalDependencies:
-      '@bdbchgg/rivet-darwin-arm64':
+      '@bdbchgg/delt-darwin-arm64':
         specifier: 1.0.0-alpha.4
         version: 1.0.0-alpha.4
-      '@bdbchgg/rivet-darwin-x64':
+      '@bdbchgg/delt-darwin-x64':
         specifier: 1.0.0-alpha.4
         version: 1.0.0-alpha.4
-      '@bdbchgg/rivet-linux-x64-gnu':
+      '@bdbchgg/delt-linux-x64-gnu':
         specifier: 1.0.0-alpha.4
         version: 1.0.0-alpha.4
-      '@bdbchgg/rivet-win32-x64-msvc':
+      '@bdbchgg/delt-win32-x64-msvc':
         specifier: 1.0.0-alpha.4
         version: 1.0.0-alpha.4
 
@@ -152,26 +152,26 @@ packages:
     resolution: {integrity: sha512-Nq8OhGWiZIZGV6hLHoyAKLLcJihP/xFeBMGJoUrxTX2psI8dCifzLhZISFb+VWS3wFMRDmCGw5R+dOySCqPLhw==}
     engines: {node: '>=6.9.0'}
 
-  '@bdbchgg/rivet-darwin-arm64@1.0.0-alpha.4':
+  '@bdbchgg/delt-darwin-arm64@1.0.0-alpha.4':
     resolution: {integrity: sha512-1VS1M01ZDF9liXi8m5/EXapR1JsGBsz95lRcWdBSG1JcNTztWOco2uIVmvIbQu2Ia5BIjqL8KRVl0CTu+UjYWw==}
     engines: {node: '>= 18.17.0 < 19 || >= 20.3.0 < 21 || >= 21.1.0'}
     cpu: [arm64]
     os: [darwin]
 
-  '@bdbchgg/rivet-darwin-x64@1.0.0-alpha.4':
+  '@bdbchgg/delt-darwin-x64@1.0.0-alpha.4':
     resolution: {integrity: sha512-bqKOqGS9WxrwNgXPF/FG6Q8K9mhLEik6bjnNSWxx9JD4coKjXJnxKCPPb1GdwU28coIhU/i8JX/8xtbQibZGEw==}
     engines: {node: '>= 18.17.0 < 19 || >= 20.3.0 < 21 || >= 21.1.0'}
     cpu: [x64]
     os: [darwin]
 
-  '@bdbchgg/rivet-linux-x64-gnu@1.0.0-alpha.4':
+  '@bdbchgg/delt-linux-x64-gnu@1.0.0-alpha.4':
     resolution: {integrity: sha512-CsJgn8clHNdOOj+8PIDBMWL/iIkpkhbFRWPcj0Js/vDO395l1F17Rum4ufYyI9rm5O8KeRMSitujSqDCuiGq9w==}
     engines: {node: '>= 18.17.0 < 19 || >= 20.3.0 < 21 || >= 21.1.0'}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@bdbchgg/rivet-win32-x64-msvc@1.0.0-alpha.4':
+  '@bdbchgg/delt-win32-x64-msvc@1.0.0-alpha.4':
     resolution: {integrity: sha512-kY9v937/ORExgBn1kd7FqMgpANbiMpPKAp3oeKU6Qk7C49Aua/Q7+0orDkaRlZY4kn7buyoi4cBSztwa9NoMvw==}
     engines: {node: '>= 18.17.0 < 19 || >= 20.3.0 < 21 || >= 21.1.0'}
     cpu: [x64]
@@ -4500,16 +4500,16 @@ snapshots:
 
   '@babel/runtime@7.29.7': {}
 
-  '@bdbchgg/rivet-darwin-arm64@1.0.0-alpha.4':
+  '@bdbchgg/delt-darwin-arm64@1.0.0-alpha.4':
     optional: true
 
-  '@bdbchgg/rivet-darwin-x64@1.0.0-alpha.4':
+  '@bdbchgg/delt-darwin-x64@1.0.0-alpha.4':
     optional: true
 
-  '@bdbchgg/rivet-linux-x64-gnu@1.0.0-alpha.4':
+  '@bdbchgg/delt-linux-x64-gnu@1.0.0-alpha.4':
     optional: true
 
-  '@bdbchgg/rivet-win32-x64-msvc@1.0.0-alpha.4':
+  '@bdbchgg/delt-win32-x64-msvc@1.0.0-alpha.4':
     optional: true
 
   '@blazediff/core@1.10.0': {}

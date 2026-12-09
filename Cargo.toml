@@ -1,6 +1,6 @@
 
 [workspace]
-members  = ["packages/rivet"]
+members  = ["packages/delt"]
 resolver = "2"
 
 [profile.release]

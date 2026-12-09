@@ -1,22 +1,22 @@
 ---
 title: Configuration
-description: All configuration options for rivet
+description: All configuration options for delt
 ---
 
-rivet looks for configuration in the following locations (in order of priority):
+delt looks for configuration in the following locations (in order of priority):
 
-1. `.rivet/config.json` — in the project root or any parent directory
-2. `rivet.json` — in the project root or any parent directory
-3. `.rivet.json` — hidden file variant
+1. `.delt/config.json` — in the project root or any parent directory
+2. `delt.json` — in the project root or any parent directory
+3. `.delt.json` — hidden file variant
 
-If no config file is found, rivet uses sensible defaults.
+If no config file is found, delt uses sensible defaults.
 
 ## Default config
 
 ```json
 {
-  "$schema": "https://oxrelease.dev/schema.json",
-  "releaseDir": ".rivet",
+  "$schema": "https://delt.dev/schema.json",
+  "releaseDir": ".delt",
   "changelog": true,
   "generatePackagesChangelog": true,
   "generateGlobalChangelog": false,
@@ -34,12 +34,12 @@ If no config file is found, rivet uses sensible defaults.
 
 ### `releaseDir`
 
-Default: `".rivet"`
+Default: `".delt"`
 
 The directory where release files, pre-release state, and the release plan are stored.
 
 ```json
-{ "releaseDir": ".rivet" }
+{ "releaseDir": ".delt" }
 ```
 
 You can change this if you prefer a different name:
@@ -129,7 +129,7 @@ The default npm access level for publishing. Can be overridden per-package via `
 
 Default: `false`
 
-When enabled, rivet also bumps the version in `Cargo.toml` files that are found alongside `package.json`. This is useful for Rust projects that also publish npm packages (e.g., napi-rs projects).
+When enabled, delt also bumps the version in `Cargo.toml` files that are found alongside `package.json`. This is useful for Rust projects that also publish npm packages (e.g., napi-rs projects).
 
 ```json
 { "syncCargoToml": true }
@@ -161,7 +161,7 @@ Default: `[]`
 
 Groups of packages that **share the same bump type**. When a package in a linked group receives a bump, all packages in that group get the highest bump type found in the group. Each keeps its own version number.
 
-This is a unique rivet feature — it sits between "completely independent" and "always the same version" (fixed groups).
+This is a unique delt feature — it sits between "completely independent" and "always the same version" (fixed groups).
 
 Supports glob patterns and `!` negation:
 
@@ -203,14 +203,14 @@ Different packages can have different pre-release tags. A package can only be in
 
 ```bash
 # Interactive wizard
-rivet init
+delt init
 
 # Specify custom release directory
-rivet init --release-dir .changes
+delt init --release-dir .changes
 
 # Skip wizard, use defaults
-rivet init --non-interactive
+delt init --non-interactive
 
 # Overwrite existing config
-rivet init --force
+delt init --force
 ```

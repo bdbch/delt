@@ -1,62 +1,62 @@
 ---
 title: Getting Started
-description: Install from npm and run your first release with rivet
+description: Install from npm and run your first release with delt
 ---
 
-**rivet** (short for _oxrelease_) is a Rust-powered release management CLI for JavaScript/TypeScript monorepos. It handles version bumps, changelogs, internal dependency updates, pre-release versions, and npm publishing.
+**delt** is a Rust-powered release management CLI for JavaScript/TypeScript monorepos. It handles version bumps, changelogs, internal dependency updates, pre-release versions, and npm publishing.
 
 ## Install from npm
 
-Install rivet as a dev dependency in your project:
+Install delt as a dev dependency in your project:
 
 ```bash
-npm install @bdbchgg/rivet --save-dev
+npm install @bdbchgg/delt --save-dev
 ```
 
 Or with pnpm:
 
 ```bash
-pnpm add @bdbchgg/rivet --save-dev
+pnpm add @bdbchgg/delt --save-dev
 ```
 
 Or with yarn:
 
 ```bash
-yarn add @bdbchgg/rivet --dev
+yarn add @bdbchgg/delt --dev
 ```
 
 ## Add to package.json
 
-Add rivet commands to your `package.json` scripts for convenience:
+Add delt commands to your `package.json` scripts for convenience:
 
 ```json
 {
   "scripts": {
-    "rivet": "rivet",
-    "changeset": "rivet new",
-    "bump": "rivet bump",
-    "release": "rivet release"
+    "delt": "delt",
+    "changeset": "delt new",
+    "bump": "delt bump",
+    "release": "delt release"
   }
 }
 ```
 
-Now you can run `npm run rivet` (or `pnpm rivet`) instead of `npx rivet`.
+Now you can run `npm run delt` (or `pnpm delt`) instead of `npx delt`.
 
 Once installed, verify it works:
 
 ```bash
-npx rivet --help
+npx delt --help
 ```
 
 ## Initialize
 
 ```bash
-rivet init
+delt init
 ```
 
 This starts an interactive wizard that sets up your project step by step:
 
-1. **Release directory** — where release files are stored (default: `.rivet`)
+1. **Release directory** — where release files are stored (default: `.delt`)
 2. **Changelog preferences** — per-package, global, or none
 3. **Base branch** — usually `main`
 4. **Internal dependency strategy** — when to update cross-package versions
@@ -65,43 +65,43 @@ This starts an interactive wizard that sets up your project step by step:
 7. **Linked groups** — packages that share the same bump type
 8. **Fixed groups** — packages that always share the same version
 
-The wizard creates `.rivet/config.json` with your settings.
+The wizard creates `.delt/config.json` with your settings.
 
 You can also skip the wizard:
 
 ```bash
-rivet init --non-interactive
+delt init --non-interactive
 ```
 
 ## Create a release file
 
 ```bash
 # Interactive — select packages, choose bump type, write summary
-rivet new
+delt new
 
 # Non-interactive
-rivet new --package @scope/core:patch --summary "Fix transaction mapping bug"
+delt new --package @scope/core:patch --summary "Fix transaction mapping bug"
 
 # Multiple packages
-rivet new \
+delt new \
   --package @scope/core:patch \
   --package @scope/react:minor \
   --summary "Improve editor behavior"
 ```
 
-This creates a markdown release file in `.rivet/` with a descriptive name like `a3f2-calm-fox.md`.
+This creates a markdown release file in `.delt/` with a descriptive name like `a3f2-calm-fox.md`.
 
 ## Preview and bump
 
 ```bash
 # See pending release files and calculated bumps
-rivet status
+delt status
 
 # Preview what would happen
-rivet bump --dry-run
+delt bump --dry-run
 
 # Apply version bumps, update deps, generate changelogs
-rivet bump
+delt bump
 ```
 
 The `bump` command:
@@ -121,16 +121,16 @@ If anything fails, nothing is written.
 
 ```bash
 # Publish all bumped packages to npm
-rivet release
+delt release
 
 # Preview without publishing
-rivet release --dry-run
+delt release --dry-run
 
 # Publish with a custom dist-tag
-rivet release --tag next
+delt release --tag next
 ```
 
-rivet handles the details:
+delt handles the details:
 
 - Skips private packages
 - Checks if a version already exists on the registry before publishing
@@ -141,23 +141,23 @@ rivet handles the details:
 
 ```bash
 # Install
-npm install @bdbchgg/rivet --save-dev
+npm install @bdbchgg/delt --save-dev
 
 # Initialize
-rivet init
+delt init
 
 # Record changes
-rivet new --package @scope/core:patch --summary "Fix transaction mapping bug"
+delt new --package @scope/core:patch --summary "Fix transaction mapping bug"
 
 # Preview
-rivet status
-rivet bump --dry-run
+delt status
+delt bump --dry-run
 
 # Apply
-rivet bump
+delt bump
 
 # Publish
-rivet release
+delt release
 ```
 
 ## Requirements
@@ -168,4 +168,4 @@ rivet release
 
 ## GitHub Action
 
-For automated version pull requests and publishing, see the [Rivet GitHub Action guide](/docs/action).
+For automated version pull requests and publishing, see the [Delt GitHub Action guide](/docs/action).
