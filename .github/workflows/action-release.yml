@@ -38,8 +38,9 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "v$VERSION" -m "Release GitHub Action v$VERSION"
           git push origin "v$VERSION"
-          git tag -fa v1 -m "Update GitHub Action v1" "v$VERSION"
-          git push origin v1 --force
+          MAJOR="v${VERSION%%.*}"
+          git tag -fa "$MAJOR" -m "Update GitHub Action $MAJOR" "v$VERSION"
+          git push origin "$MAJOR" --force
 
       - name: Create GitHub release
         env:

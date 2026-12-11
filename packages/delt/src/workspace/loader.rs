@@ -25,6 +25,16 @@ pub struct Workspace {
   pub packages: IndexMap<String, WorkspacePackage>,
 }
 
+impl Workspace {
+  pub fn is_solo(&self) -> bool {
+    self.packages.len() == 1
+      && self
+        .packages
+        .values()
+        .any(|package| package.dir == self.root)
+  }
+}
+
 /// Detect the workspace root by looking for a package.json with workspaces field,
 /// a pnpm-workspace.yaml, or — failing those — the nearest ancestor with a package.json.
 pub fn find_workspace_root(start_dir: &Path) -> Result<PathBuf> {
@@ -64,20 +74,17 @@ pub fn find_workspace_root(start_dir: &Path) -> Result<PathBuf> {
 
   // Fallback: walk up again and return the nearest ancestor with a package.json
   let mut current = Some(cwd.as_path());
-  let mut last_with_package_json: Option<PathBuf> = None;
   while let Some(dir) = current {
     let pkg_path = dir.join("package.json");
     if pkg_path.exists() {
-      last_with_package_json = Some(dir.to_path_buf());
+      return Ok(dir.to_path_buf());
     }
     current = dir.parent();
   }
 
-  last_with_package_json.ok_or_else(|| {
-    DeltError::Workspace(
-      "No package.json found in any parent directory. Are you in a Node.js project?".to_string(),
-    )
-  })
+  Err(DeltError::Workspace(
+    "No package.json found in any parent directory. Are you in a Node.js project?".to_string(),
+  ))
 }
 
 /// Load the complete workspace.

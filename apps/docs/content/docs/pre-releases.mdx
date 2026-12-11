@@ -1,137 +1,27 @@
 ---
 title: Pre-releases
-description: Manage alpha, beta, and rc releases with delt
+description: Release a package under an npm pre-release tag and later promote it to stable.
 ---
 
-delt has built-in support for pre-release versions (alpha, beta, rc, or any tag you define). Pre-release versions are useful for testing changes before a stable release.
-
-## How it works
-
-When a package is in pre-release mode, `delt bump` produces versions like `1.2.4-beta.1` instead of `1.2.4`. The pre-release tag is also used as the npm dist-tag during `delt release`.
-
-## Configuration
-
-You can configure pre-release mode in two ways:
-
-### Via config file
-
-Add `preMode` entries to your `.delt/config.json`:
-
-```json
-{
-  "preMode": [
-    {
-      "tag": "beta",
-      "packages": ["@scope/experimental-*"]
-    },
-    {
-      "tag": "alpha",
-      "packages": ["@scope/early-access-*"]
-    }
-  ]
-}
+```bash
+delt pre enter beta --package @acme/ui
+delt new -p @acme/ui:minor --summary "Add preview support"
+delt bump --package @acme/ui
 ```
 
-Each entry specifies a tag and the packages it applies to. Package names support glob patterns and `!` negation:
+A minor changeset on `1.2.3` produces `1.3.0-beta.1`. The next beta increments the counter on the same base version. Entering a different tag on an active pre-release starts that tag at counter 1 on the same base.
 
-```json
-{
-  "preMode": [
-    {
-      "tag": "rc",
-      "packages": ["@scope/*", "!@scope/stable-core"]
-    }
-  ]
-}
-```
+Delt stores the tag as `preRelease` in the package's `.delt/package-config.json`. For a package at the repository root, it stores the tag under `package.preRelease` in `.delt/config.json`. Run `delt pre status` to see the configured tags and checked-in versions.
 
-A package can only belong to one pre-mode entry at a time.
+Fixed-group members enter, change tags, and exit together. Linked-group members can use different tags.
 
-### Via CLI
-
-Use the `pre` command for interactive management:
+## Promote to stable
 
 ```bash
-# Interactive: select packages and enter a tag
-delt pre
-
-# Enter pre-release mode
-delt pre enter beta --package @scope/pkg-c
-delt pre enter beta --package @scope/pkg-c --package @scope/pkg-d
-delt pre enter beta --package "@scope/pre-*"
-
-# Migrate from one tag to another
-delt pre enter rc --package @scope/pkg-c --force
-
-# Exit pre-release mode
-delt pre exit --package @scope/pkg-c
-delt pre exit --package "@scope/pre-*"
-
-# Show current status
-delt pre status
+delt pre exit --package @acme/ui
+delt bump --package @acme/ui --dry-run
 ```
 
-Package name resolution supports:
+Exiting pre-release mode schedules a release even when there are no pending changesets. Without a changeset, `1.3.0-beta.2` promotes to `1.3.0`. With a pending minor changeset, it releases as `1.4.0` and consumes the changeset.
 
-- **Exact names**: `@scope/pkg-c`
-- **Partial names**: `pkg-c` resolves to `@scope/pkg-c` by suffix matching
-- **Globs**: `"@scope/pre-*"`
-- **Negation**: `"!@scope/special"` (in config only)
-
-## Version behavior
-
-When `delt bump` runs, pre-release versions are computed as follows:
-
-| Current version | Bump  | Result         |
-| --------------- | ----- | -------------- |
-| `1.2.3`         | patch | `1.2.4-beta.1` |
-| `1.2.3`         | minor | `1.3.0-beta.1` |
-| `1.2.3`         | major | `2.0.0-beta.1` |
-| `1.2.4-beta.1`  | patch | `1.2.4-beta.2` |
-| `1.2.4-beta.5`  | minor | `1.2.4-beta.6` |
-
-Key behaviors:
-
-- **First pre-release bump**: The base version is bumped first (e.g., `1.2.3` → `1.2.4`), then the tag is appended with counter 1.
-- **Subsequent bumps**: Only the pre-release counter increments. The base version stays the same.
-- **Tag migration**: Moving from `beta` to `rc` resets the counter to 1 (`1.2.4-rc.1`).
-- **Exit pre-release mode**: The version drops the tag entirely (`1.2.4-beta.3` → `1.2.4`).
-
-## State file
-
-Pre-release state is stored in `.delt/pre.json`:
-
-```json
-{
-  "@scope/pkg-c": { "tag": "beta", "count": 3 },
-  "@scope/pkg-d": { "tag": "alpha", "count": 1 }
-}
-```
-
-This file is managed automatically during `delt bump`.
-
-### Atomic counters
-
-The pre-release counter is **only saved after all file writes succeed**. If `delt bump` fails partway through, the counter does not increment. This means a retry produces the same pre-release version — no wasted pre-release numbers.
-
-## Publishing
-
-Pre-release versions are published with the appropriate npm dist-tag:
-
-```bash
-# Automatically uses the pre-release tag (e.g., --tag beta)
-delt release
-
-# Override the dist-tag
-delt release --tag next
-```
-
-If a package has a pre-release version like `2.0.0-rc.1`, delt publishes with `--tag rc` automatically.
-
-## Mixed pre-release and stable
-
-A single `delt bump` can handle both pre-release and stable packages:
-
-- Pre-release packages get their tagged versions
-- Stable packages get normal versions
-- Changelogs are generated for both, but pre-release entries are consumed without generating duplicate entries on the next cycle
+The release manifest records the npm tag. Delt publishes a beta under `beta` and a stable version under `latest`.

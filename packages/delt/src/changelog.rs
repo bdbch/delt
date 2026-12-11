@@ -1,7 +1,5 @@
-use crate::error::{DeltError, Result};
-use crate::release_file::BumpType;
+use crate::changeset::BumpType;
 use indexmap::IndexMap;
-use std::path::Path;
 
 /// Represents a single changelog entry for one version.
 #[derive(Debug, Clone)]
@@ -89,26 +87,13 @@ fn strip_changelog_header(content: &str) -> &str {
 
 /// Update a CHANGELOG.md file with a new version entry.
 /// Creates the file if it doesn't exist, prepends the new entry if it does.
-pub fn update_changelog(changelog_path: &Path, new_section: &str) -> Result<()> {
-  // Always use # Changelog as the top-level title
-  let content = if changelog_path.exists() {
-    let existing = std::fs::read_to_string(changelog_path)
-      .map_err(|e| DeltError::Changelog(format!("Failed to read changelog: {}", e)))?;
-    let body = strip_changelog_header(&existing);
-    format!("# Changelog\n\n{}\n\n{}", new_section, body.trim())
+pub fn prepend_section(existing: &str, new_section: &str) -> String {
+  let body = strip_changelog_header(existing).trim();
+  if body.is_empty() {
+    format!("# Changelog\n\n{new_section}\n")
   } else {
-    format!("# Changelog\n\n{}", new_section)
-  };
-
-  // Ensure parent directory exists
-  if let Some(parent) = changelog_path.parent() {
-    std::fs::create_dir_all(parent).map_err(DeltError::Io)?;
+    format!("# Changelog\n\n{new_section}\n\n{body}\n")
   }
-
-  std::fs::write(changelog_path, &content)
-    .map_err(|e| DeltError::Changelog(format!("Failed to write changelog: {}", e)))?;
-
-  Ok(())
 }
 
 /// Group release file summaries by bump type for a given package.
@@ -180,31 +165,6 @@ pub fn generate_global_changelog_section(entries: &[ChangelogEntry]) -> String {
   }
 
   sections.join("\n\n")
-}
-
-/// Update a global CHANGELOG.md in the project root.
-pub fn update_global_changelog(changelog_path: &Path, new_section: &str) -> Result<()> {
-  if new_section.is_empty() {
-    return Ok(());
-  }
-
-  let content = if changelog_path.exists() {
-    let existing = std::fs::read_to_string(changelog_path)
-      .map_err(|e| DeltError::Changelog(format!("Failed to read changelog: {}", e)))?;
-    let body = strip_changelog_header(&existing);
-    format!("# Changelog\n\n{}\n\n{}", new_section, body.trim())
-  } else {
-    format!("# Changelog\n\n{}", new_section)
-  };
-
-  if let Some(parent) = changelog_path.parent() {
-    std::fs::create_dir_all(parent).map_err(DeltError::Io)?;
-  }
-
-  std::fs::write(changelog_path, &content)
-    .map_err(|e| DeltError::Changelog(format!("Failed to write changelog: {}", e)))?;
-
-  Ok(())
 }
 
 #[cfg(test)]

@@ -1,314 +1,449 @@
-use crate::bump::PlannedBump;
-use crate::config::DeltConfig;
+use crate::bump::{
+  Plan, Requirement, check_requirements, dependency_name, matches_version, published_range,
+};
+use crate::changeset::BumpType;
+use crate::config::{Project, Target, read_json};
 use crate::error::{DeltError, Result};
-use crate::workspace::PackageJson;
-use crate::workspace::Workspace;
-use indexmap::IndexMap;
+use crate::prerelease::series;
+use crate::registry::{Registry, command_error, package_manager};
+use crate::workspace::{DependencyKind, PackageJson};
+use semver::Version;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-/// A release manifest — just a sorted list of package names in a plain text file.
-#[derive(Debug, Clone)]
-pub struct ReleaseManifest {
-  pub packages: Vec<String>,
+pub const MANIFEST_DIR: &str = ".delt/releases";
+pub const RECEIPT_DIR: &str = ".delt/published";
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Manifest {
+  pub manifest_version: u32,
+  pub id: String,
+  pub target: Target,
+  pub base_commit: Option<String>,
+  pub packages: Vec<ReleasePackage>,
+  pub requirements: Vec<Requirement>,
 }
 
-impl ReleaseManifest {
-  pub fn path(release_dir: &Path) -> PathBuf {
-    release_dir.join("releaseplan.txt")
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReleasePackage {
+  pub name: String,
+  pub path: String,
+  pub old_version: Version,
+  pub version: Version,
+  pub bump: Option<BumpType>,
+  pub tag: String,
+  pub private: bool,
+  pub registry: Option<String>,
+  pub access: String,
+}
+
+impl Manifest {
+  pub fn from_plan(project: &Project, plan: &Plan) -> Result<Self> {
+    let packages = plan
+      .packages
+      .iter()
+      .map(|planned| {
+        let package = &project.workspace.packages[&planned.name];
+        let path = package
+          .dir
+          .strip_prefix(project.root())
+          .expect("package within workspace");
+        Ok(ReleasePackage {
+          name: planned.name.clone(),
+          path: portable_path(path),
+          old_version: planned.old_version.clone(),
+          version: planned.version.clone(),
+          bump: planned.bump,
+          tag: series(&planned.version)
+            .map_or("latest", |(tag, _)| tag)
+            .into(),
+          private: package.package_json.private.unwrap_or(false),
+          registry: package
+            .package_json
+            .publish_setting("registry")
+            .map(str::to_owned),
+          access: package
+            .package_json
+            .publish_setting("access")
+            .unwrap_or(project.config.access.as_str())
+            .into(),
+        })
+      })
+      .collect::<Result<Vec<_>>>()?;
+    let base_commit = Command::new("git")
+      .args(["rev-parse", "--verify", "HEAD"])
+      .current_dir(project.root())
+      .output()
+      .ok()
+      .filter(|output| output.status.success())
+      .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
+    let now = SystemTime::now()
+      .duration_since(UNIX_EPOCH)
+      .map_err(|error| DeltError::Other(error.to_string()))?;
+    Ok(Self {
+      manifest_version: 1,
+      id: format!("{:032x}-{:08x}", now.as_nanos(), std::process::id()),
+      target: plan.target.clone(),
+      base_commit,
+      packages,
+      requirements: plan.requirements.clone(),
+    })
   }
 
-  /// Build a manifest from a completed bump plan, extracting just the package names.
-  pub fn from_bumps(bumps: &IndexMap<String, PlannedBump>) -> Self {
-    let mut packages: Vec<String> = bumps.keys().cloned().collect();
-    packages.sort();
-    ReleaseManifest { packages }
+  pub fn path(&self, root: &Path) -> PathBuf {
+    root.join(MANIFEST_DIR).join(format!("{}.json", self.id))
   }
 
-  /// Save the manifest as a plain text file (one package name per line).
-  pub fn save(&self, release_dir: &Path) -> Result<()> {
-    let path = Self::path(release_dir);
-    if let Some(parent) = path.parent() {
-      std::fs::create_dir_all(parent).map_err(DeltError::Io)?;
-    }
-    let content = self.packages.join("\n") + "\n";
-    std::fs::write(&path, content).map_err(DeltError::Io)?;
-    Ok(())
+  pub fn receipt_path(&self, root: &Path) -> PathBuf {
+    root.join(RECEIPT_DIR).join(&self.id)
   }
 
-  /// Load the manifest from a plain text file.
-  pub fn load(release_dir: &Path) -> Result<Self> {
-    let path = Self::path(release_dir);
-    if !path.exists() {
+  pub fn read(path: &Path) -> Result<Self> {
+    let manifest: Self = read_json(path)?;
+    if manifest.manifest_version != 1
+      || manifest.id.is_empty()
+      || !manifest
+        .id
+        .bytes()
+        .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+      || path.file_stem().and_then(|name| name.to_str()) != Some(&manifest.id)
+      || manifest.packages.is_empty()
+    {
       return Err(DeltError::Bump(format!(
-        "No release plan found at {}. Run `delt bump` first.",
+        "{}: Invalid release manifest.",
         path.display()
       )));
     }
-    let content = std::fs::read_to_string(&path)
-      .map_err(|e| DeltError::Bump(format!("Failed to read release plan: {}", e)))?;
-    let packages: Vec<String> = content
-      .lines()
-      .map(|l| l.trim().to_string())
-      .filter(|l| !l.is_empty())
-      .collect();
-    Ok(ReleaseManifest { packages })
+    let mut names = HashSet::new();
+    for package in &manifest.packages {
+      if !names.insert(&package.name) || package.old_version == package.version {
+        return Err(DeltError::Bump(format!(
+          "{}: Invalid version change for {}.",
+          path.display(),
+          package.name
+        )));
+      }
+    }
+    Ok(manifest)
   }
 
-  /// Remove the manifest file after a successful release.
-  pub fn remove(release_dir: &Path) -> Result<()> {
-    let path = Self::path(release_dir);
-    if path.exists() {
-      std::fs::remove_file(&path).map_err(DeltError::Io)?;
+  pub fn history(root: &Path) -> Result<Vec<Self>> {
+    let entries = match fs::read_dir(root.join(MANIFEST_DIR)) {
+      Ok(entries) => entries,
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+      Err(error) => return Err(error.into()),
+    };
+    let mut paths = Vec::new();
+    for entry in entries {
+      let entry = entry?;
+      if entry.path().extension().is_some_and(|ext| ext == "json") {
+        paths.push(entry.path());
+      }
+    }
+    paths.sort();
+    paths.iter().map(|path| Self::read(path)).collect()
+  }
+
+  pub fn matches_checkout(&self, project: &Project) -> bool {
+    self.packages.iter().all(|item| {
+      project
+        .workspace
+        .packages
+        .get(&item.name)
+        .is_some_and(|package| {
+          package
+            .package_json
+            .semver_version()
+            .is_ok_and(|version| version == item.version)
+        })
+    })
+  }
+
+  /// Check all package metadata before querying or mutating the registry.
+  pub fn validate(&self, project: &Project) -> Result<()> {
+    let target = project
+      .groups
+      .iter()
+      .find(|group| group.target == self.target)
+      .ok_or_else(|| DeltError::Bump(format!("Unknown release target {}.", self.target.name)))?;
+    for item in &self.packages {
+      let mismatch = |field: &str| {
+        DeltError::Bump(format!(
+          "Manifest {}: {} does not match the approved {field}.",
+          self.id, item.name
+        ))
+      };
+      if !target.members.contains(&item.name) {
+        return Err(mismatch("target"));
+      }
+      let directory = project.package_dir(&item.name);
+      let relative = directory
+        .strip_prefix(project.root())
+        .expect("package within workspace");
+      if item.path != portable_path(relative)
+        || !directory
+          .canonicalize()?
+          .starts_with(project.root().canonicalize()?)
+      {
+        return Err(mismatch("path"));
+      }
+      let path = directory.join("package.json");
+      if !path.symlink_metadata()?.is_file() {
+        return Err(mismatch("package.json path"));
+      }
+      let package = PackageJson::read(&path)?;
+      if package.name.as_deref() != Some(&item.name) || package.semver_version()? != item.version {
+        return Err(mismatch("name and version"));
+      }
+      if item.tag != series(&item.version).map_or("latest", |(tag, _)| tag)
+        || !item.version.pre.is_empty() && series(&item.version).is_none()
+      {
+        return Err(mismatch("npm tag"));
+      }
+      if item.private != package.private.unwrap_or(false)
+        || item.registry.as_deref() != package.publish_setting("registry")
+        || item.access
+          != package
+            .publish_setting("access")
+            .unwrap_or(project.config.access.as_str())
+        || !matches!(item.access.as_str(), "public" | "restricted")
+      {
+        return Err(mismatch("publish settings"));
+      }
+    }
+    for requirement in &self.requirements {
+      if !self
+        .packages
+        .iter()
+        .any(|package| package.name == requirement.package)
+        || !project
+          .workspace
+          .packages
+          .contains_key(&requirement.dependency)
+      {
+        return Err(DeltError::Bump(format!(
+          "Manifest {}: Invalid dependency requirement.",
+          self.id
+        )));
+      }
     }
     Ok(())
   }
-}
 
-/// Extract the pre-release tag from a version string (e.g., "1.0.0-beta.1" → "beta").
-fn extract_pre_tag(version: &str) -> Option<String> {
-  let v = semver::Version::parse(version).ok()?;
-  let pre_str = v.pre.as_str();
-  if pre_str.is_empty() {
-    return None;
-  }
-  pre_str.split_once('.').map(|(tag, _)| tag.to_string())
-}
-
-/// Check if a package version already exists on the npm registry.
-fn check_version_exists(package_name: &str, version: &str) -> Result<bool> {
-  let output = std::process::Command::new("npm")
-    .args(["view", &format!("{}@{}", package_name, version), "version"])
-    .output()
-    .map_err(|e| DeltError::Bump(format!("Failed to run npm view: {}", e)))?;
-
-  if output.status.success() {
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let viewed = stdout.trim();
-    if viewed == version || viewed.contains(version) {
-      return Ok(true);
-    }
-  }
-  Ok(false)
-}
-
-/// Get the registry URL from package.json publishConfig.
-fn get_registry(pkg_json: &PackageJson) -> Option<String> {
-  pkg_json.extra.get("publishConfig").and_then(|pc| {
-    pc.as_object()
-      .and_then(|obj| obj.get("registry"))
-      .and_then(|v| v.as_str())
-      .map(|s| s.to_string())
-  })
-}
-
-/// Get the access level from package.json publishConfig, falling back to config.
-fn get_access(pkg_json: &PackageJson, config: &DeltConfig) -> String {
-  let from_publish_config = pkg_json.extra.get("publishConfig").and_then(|pc| {
-    pc.as_object()
-      .and_then(|obj| obj.get("access"))
-      .and_then(|v| v.as_str())
-  });
-  from_publish_config
-    .map(|s| s.to_string())
-    .unwrap_or_else(|| config.access.to_string())
-}
-
-/// Publish all packages listed in the release manifest.
-/// Reads the current `package.json` for each package to determine version info.
-pub fn publish_manifest(
-  manifest: &ReleaseManifest,
-  workspace: &Workspace,
-  config: &DeltConfig,
-  release_dir: &Path,
-  dry_run: bool,
-  tag_override: Option<&str>,
-) -> Result<()> {
-  let mut published = 0u32;
-  let mut skipped = 0u32;
-
-  for package_name in &manifest.packages {
-    let pkg = workspace.packages.get(package_name).ok_or_else(|| {
-      DeltError::Bump(format!(
-        "Package \"{}\" not found in workspace.",
-        package_name
-      ))
-    })?;
-
-    let pkg_dir = &pkg.dir;
-    let pkg_json = PackageJson::read(&pkg_dir.join("package.json"))?;
-    let current_version = pkg_json.version.as_deref().unwrap_or("unknown");
-
-    // Skip private packages
-    if pkg_json.private.unwrap_or(false) {
-      println!("  {} (private — skipped)", package_name);
-      skipped += 1;
-      continue;
-    }
-
-    // Determine the dist-tag: override > pre-release tag > "latest"
-    let pre_tag = extract_pre_tag(current_version);
-    let dist_tag = tag_override.or(pre_tag.as_deref()).unwrap_or("latest");
-
-    let registry = get_registry(&pkg_json);
-
-    println!("{} (v{}, {})", package_name, current_version, dist_tag);
-
-    if let Some(reg) = registry {
-      println!("  Registry: {}", reg);
-    }
-
-    // Check if version already exists on the registry
-    if !dry_run {
-      match check_version_exists(package_name, current_version) {
-        Ok(true) => {
-          println!(
-            "  Version {} already exists on registry — skipped.",
-            current_version
-          );
-          skipped += 1;
+  /// Include the ranges that the package manager will publish from this checkout.
+  pub fn blockers(&self, project: &Project, registry: &mut Registry) -> Result<Vec<String>> {
+    let mut requirements = self.requirements.clone();
+    let mut blockers = Vec::new();
+    for item in self.packages.iter().filter(|item| !item.private) {
+      let package = &project.workspace.packages[&item.name].package_json;
+      for (kind, dependencies) in package.dependency_fields() {
+        if kind == DependencyKind::Dev {
           continue;
         }
-        Ok(false) => {}
-        Err(e) => {
-          eprintln!(
-            "  Warning: could not check registry ({}). Proceeding with publish.",
-            e
-          );
+        for (key, spec) in dependencies {
+          let Some(name) = dependency_name(project, &item.name, key, spec)? else {
+            continue;
+          };
+          let dependency = &project.workspace.packages[&name].package_json;
+          if dependency.private == Some(true) {
+            blockers.push(format!("{} depends on private package {name}.", item.name));
+            continue;
+          }
+          let version = dependency.semver_version()?;
+          let range = published_range(spec, &version);
+          if self.packages.iter().any(|package| package.name == name)
+            && matches_version(&range, &version)
+          {
+            continue;
+          }
+          if !requirements.iter().any(|requirement| {
+            requirement.package == item.name
+              && requirement.dependency == name
+              && requirement.range == range
+          }) {
+            requirements.push(Requirement {
+              package: item.name.clone(),
+              dependency: name,
+              range,
+              target: None,
+            });
+          }
         }
       }
     }
+    blockers.extend(check_requirements(project, &requirements, registry));
+    Ok(blockers)
+  }
+}
 
+/// Publish missing versions in a manifest. A successful retry skips exact versions in npm.
+pub fn publish(project: &Project, manifest: &Manifest, dry_run: bool) -> Result<()> {
+  manifest.validate(project)?;
+  let mut registry = Registry::default();
+  let blockers = manifest.blockers(project, &mut registry)?;
+  if !blockers.is_empty() && !dry_run {
+    return Err(DeltError::Bump(blockers.join("\n")));
+  }
+  for blocker in blockers {
+    println!("Blocked: {blocker}");
+  }
+  let packages = publish_order(project, manifest)?;
+  for (index, item) in packages.iter().enumerate() {
+    if item.private {
+      println!("Skip {} (private)", item.name);
+      continue;
+    }
+    println!("{}@{} ({})", item.name, item.version, item.tag);
     if dry_run {
       continue;
     }
-
-    // Build the publish command
-    let mut cmd = std::process::Command::new("npm");
-    cmd.arg("publish");
-    cmd.current_dir(pkg_dir);
-    cmd.arg("--tag");
-    cmd.arg(dist_tag);
-
-    let access = get_access(&pkg_json, config);
-    if access == "public" {
-      cmd.arg("--access");
-      cmd.arg("public");
-    }
-
-    let output = cmd
-      .output()
-      .map_err(|e| DeltError::Bump(format!("Failed to run npm publish: {}", e)))?;
-
-    if !output.status.success() {
-      let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut operation = || -> Result<()> {
+      let directory = project.package_dir(&item.name);
+      if registry.contains(
+        directory,
+        &item.name,
+        &item.version.to_string(),
+        item.registry.as_deref(),
+      )? {
+        println!("  Version already exists.");
+        return Ok(());
+      }
+      publish_package(project, item)
+    };
+    if let Err(error) = operation() {
+      let remaining = packages[index..]
+        .iter()
+        .filter(|entry| !entry.private)
+        .map(|entry| format!("{}@{}", entry.name, entry.version))
+        .collect::<Vec<_>>()
+        .join(", ");
       return Err(DeltError::Bump(format!(
-        "Failed to publish \"{}\":\n{}",
-        package_name, stderr
+        "{error}\nRetry manifest {}. Remaining versions: {remaining}",
+        manifest.id
       )));
     }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let last_line = stdout.trim().lines().last().unwrap_or("ok");
-    println!("  Published: {}", last_line);
-    published += 1;
   }
-
-  if dry_run {
-    let total = manifest.packages.len();
-    let would_publish = total - skipped as usize;
-    println!(
-      "\n[DRY RUN] {} package(s) would be published ({} skipped).",
-      would_publish, skipped
-    );
-  } else {
-    ReleaseManifest::remove(release_dir)?;
-    println!("\nDone! {} published, {} skipped.", published, skipped);
+  if !dry_run && std::env::var("DELT_PUBLISH_RECEIPTS").as_deref() != Ok("0") {
+    let receipt = manifest.receipt_path(project.root());
+    fs::create_dir_all(receipt.parent().expect("receipt parent"))?;
+    fs::write(receipt, [])?;
   }
-
   Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-  use super::*;
-  use crate::bump::PlannedBump;
-  use crate::release_file::BumpType;
-  use indexmap::IndexMap;
-
-  #[test]
-  fn test_manifest_roundtrip() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let release_dir = tmp.path().join(".delt");
-
-    let mut bumps = IndexMap::new();
-    bumps.insert(
-      "@scope/core".to_string(),
-      PlannedBump {
-        package_name: "@scope/core".to_string(),
-        old_version: semver::Version::new(1, 2, 3),
-        new_version: semver::Version::new(1, 2, 4),
-        bump_type: BumpType::Patch,
-        summaries: vec![],
-        release_files: vec![],
-      },
-    );
-
-    let manifest = ReleaseManifest::from_bumps(&bumps);
-    manifest.save(&release_dir).unwrap();
-
-    let loaded = ReleaseManifest::load(&release_dir).unwrap();
-    assert_eq!(loaded.packages, vec!["@scope/core"]);
+fn publish_order<'a>(project: &Project, manifest: &'a Manifest) -> Result<Vec<&'a ReleasePackage>> {
+  let names: HashSet<_> = manifest
+    .packages
+    .iter()
+    .map(|item| item.name.as_str())
+    .collect();
+  let mut dependencies = HashMap::new();
+  for item in &manifest.packages {
+    let mut internal = Vec::new();
+    for (kind, field) in project.workspace.packages[&item.name]
+      .package_json
+      .dependency_fields()
+    {
+      if kind != DependencyKind::Dev {
+        for (key, spec) in field {
+          if let Some(name) = dependency_name(project, &item.name, key, spec)?
+            && names.contains(name.as_str())
+            && name != item.name
+          {
+            internal.push(name);
+          }
+        }
+      }
+    }
+    dependencies.insert(&item.name, internal);
   }
-
-  #[test]
-  fn test_manifest_sorting() {
-    let mut bumps = IndexMap::new();
-    bumps.insert(
-      "@scope/zzz".to_string(),
-      PlannedBump {
-        package_name: "@scope/zzz".to_string(),
-        old_version: semver::Version::new(1, 0, 0),
-        new_version: semver::Version::new(1, 0, 1),
-        bump_type: BumpType::Patch,
-        summaries: vec![],
-        release_files: vec![],
-      },
-    );
-    bumps.insert(
-      "@scope/aaa".to_string(),
-      PlannedBump {
-        package_name: "@scope/aaa".to_string(),
-        old_version: semver::Version::new(1, 0, 0),
-        new_version: semver::Version::new(1, 0, 1),
-        bump_type: BumpType::Patch,
-        summaries: vec![],
-        release_files: vec![],
-      },
-    );
-
-    let manifest = ReleaseManifest::from_bumps(&bumps);
-    assert_eq!(manifest.packages, vec!["@scope/aaa", "@scope/zzz"]);
+  let mut remaining: Vec<_> = manifest.packages.iter().collect();
+  let mut result = Vec::new();
+  let mut ordered = HashSet::new();
+  while !remaining.is_empty() {
+    let index = remaining.iter().position(|item| {
+      dependencies[&item.name]
+        .iter()
+        .all(|dependency| ordered.contains(dependency.as_str()))
+    });
+    let package = remaining.remove(index.unwrap_or(0));
+    ordered.insert(package.name.as_str());
+    result.push(package);
   }
+  Ok(result)
+}
 
-  #[test]
-  fn test_manifest_no_file_error() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let release_dir = tmp.path().join(".delt");
-    let result = ReleaseManifest::load(&release_dir);
-    assert!(result.is_err());
-    assert!(
-      result
-        .unwrap_err()
-        .to_string()
-        .contains("Run `delt bump` first")
-    );
+fn publish_package(project: &Project, item: &ReleasePackage) -> Result<()> {
+  let directory = project.package_dir(&item.name);
+  let package = &project.workspace.packages[&item.name].package_json;
+  let workspace_specs = package
+    .dependency_fields()
+    .any(|(_, field)| field.values().any(|spec| spec.starts_with("workspace:")));
+  let mut command = if workspace_specs {
+    let manager = project
+      .workspace
+      .root_package_json
+      .extra
+      .get("packageManager")
+      .and_then(serde_json::Value::as_str)
+      .and_then(|manager| manager.split_once('@'))
+      .map(|(manager, _)| manager);
+    match manager {
+      Some("pnpm") => pnpm_publish(),
+      Some("bun") => package_manager("bun"),
+      Some("yarn") => {
+        let mut command = package_manager("yarn");
+        command.arg("npm");
+        command
+      }
+      _ if project.root().join("pnpm-workspace.yaml").exists() => pnpm_publish(),
+      _ => {
+        return Err(DeltError::Bump(format!(
+          "{} uses workspace dependencies. Configure pnpm, Bun, or Yarn as its package manager.",
+          item.name
+        )));
+      }
+    }
+  } else {
+    package_manager("npm")
+  };
+  command
+    .current_dir(directory)
+    .args(["publish", "--tag", &item.tag, "--access", &item.access]);
+  if let Some(registry) = &item.registry {
+    command.env("npm_config_registry", registry);
   }
+  let output = command.output()?;
+  if !output.status.success() {
+    return Err(command_error(
+      &format!("Could not publish {}@{}", item.name, item.version),
+      &output,
+    ));
+  }
+  println!("  Published.");
+  Ok(())
+}
 
-  #[test]
-  fn test_extract_pre_tag() {
-    assert_eq!(extract_pre_tag("1.0.0-beta.1"), Some("beta".to_string()));
-    assert_eq!(extract_pre_tag("1.0.0-rc.3"), Some("rc".to_string()));
-    assert_eq!(extract_pre_tag("1.0.0"), None);
-    assert_eq!(extract_pre_tag("1.0.0-alpha.1"), Some("alpha".to_string()));
+fn pnpm_publish() -> Command {
+  let mut command = package_manager("pnpm");
+  command.env("npm_config_git_checks", "false");
+  command
+}
+
+fn portable_path(path: &Path) -> String {
+  if path.as_os_str().is_empty() {
+    ".".into()
+  } else {
+    path
+      .iter()
+      .map(|component| component.to_string_lossy())
+      .collect::<Vec<_>>()
+      .join("/")
   }
 }

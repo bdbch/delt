@@ -4,11 +4,11 @@
 
 Delt should let maintainers version, review, and publish one package or one group at a time. A workspace can release a stable group while an unrelated package stays in beta. Merging one release PR publishes only the versions approved in that PR.
 
-Delt already discovers workspaces, supports `fixed` and `linked` groups, tracks pre-release mode per package, and publishes from a prepared release plan. Today, changesets live centrally, `delt bump` prepares one plan, and the GitHub Action opens one release PR. The new workflow keeps the existing commands and gives each release its own scope.
+Delt v1 stored changesets centrally, prepared one release plan, and opened one release PR. Delt v2 keeps the release commands and gives each release its own scope.
 
 ## Configuration and files
 
-The root config defines which workspace packages Delt manages, which groups they belong to, and repo-wide defaults. `packages` is optional and selects from discovered workspace packages using root-relative paths or globs. Omit it to manage all discovered packages. `configVersion` explicitly opts into the new layout so existing repos can keep using their current files until they migrate.
+The root config defines which workspace packages Delt manages, which groups they belong to, and repo-wide defaults. `packages` is optional and selects from discovered workspace packages using root-relative paths or globs. Omit it to manage all discovered packages. Use `delt migrate` to convert a v1 repository to v2.
 
 ### Monorepo
 
@@ -170,15 +170,15 @@ Merging F's PR publishes only F under `beta`. The other three PRs remain availab
 
 ## Implementation plan
 
-Each step is a separate review unit. Keep the legacy workflow working while building and verifying the new one.
+Implement the full v2 workflow together. Keep the v1 file readers in the migration command.
 
 | Step | Work | Acceptance check |
 | --- | --- | --- |
-| 1. Config and local changesets | Add v2 config loading, package ownership, frontmatter parsing, and local file creation. Resolve the workspace root before loading package configs. Wire `init`, `new`, and discovery to the new layout. | `new` writes the right files from the root, a package directory, and a single-package project. Invalid configs and frontmatter identify the affected file. Legacy discovery still works. |
+| 1. Config and local changesets | Add v2 config loading, package ownership, frontmatter parsing, and local file creation. Resolve the workspace root before loading package configs. Wire `init`, `new`, and discovery to the new layout. | `new` writes the right files from the root, a package directory, and a single-package project. Invalid configs and frontmatter identify the affected file. |
 | 2. Package pre-release mode | Wire `pre enter`, `pre exit`, and `pre status` to package configs and version-derived counters. Calculate group membership before assigning pre-release versions. | Cover first beta, next beta, tag change, promotion without a changeset, fixed-group consistency, and mixed linked-group tags. |
 | 3. Scoped planning and apply | Split the release planner by target. Add selectors, dependency propagation and blockers, scoped writes, and machine-readable output. Preflight each plan before writing and consume its changesets only after preparing the release. | An eight-package fixture produces four plans. Applying F touches only F's release data. A cross-group dependency creates an ordered plan and a cycle yields a clear diagnostic. |
 | 4. Manifest-based publish | Write distinct versioned manifests and teach `release` to consume an explicit manifest. Verify the manifest against package metadata before publishing. | Prepare two releases in one checkout and dry-run either independently. Simulate a partial publish and verify that retry publishes only the missing version. |
-| 5. Migration and CLI docs | Provide an opt-in migration with a preview. Convert named group definitions, split central changesets without changing text or bump levels, and move pre-release mode into package configs. Refuse to migrate a prepared legacy release until it is published or discarded. Validate that counters can be preserved from the checked-in versions before replacing old state. | Migrate a legacy fixture with a multi-package changeset and active beta. The first v2 plan matches the expected package bumps and continues the beta sequence. |
-| 6. GitHub Action | Reuse the CLI planner to reconcile release PRs, run dependency checks, and publish merged manifests. Keep the single-PR Action workflow for legacy configs. | Exercise four concurrent PRs, a dependency-blocked PR, a partial publish retry, and two quick merges. Verify the installed CLI and Action in a fixture repository before rollout. |
+| 5. Migration and CLI docs | Provide a one-time migration with a preview. Assign names to existing groups, split central changesets without changing text or bump levels, and move pre-release mode into package configs. Refuse to migrate a prepared legacy release until it is published or discarded. Validate that counters can be preserved from the checked-in versions before replacing old state. | Migrate a legacy fixture with a multi-package changeset and active beta. The first v2 plan matches the expected package bumps and continues the beta sequence. |
+| 6. GitHub Action | Reuse the CLI planner to reconcile release PRs, run dependency checks, and publish merged manifests. | Exercise four concurrent PRs, a dependency-blocked PR, a partial publish retry, and two quick merges. Verify the installed CLI and Action in a fixture repository before rollout. |
 
-The local workflow ships after steps 1 through 5. The GitHub Action follows once scoped planning, migration, and publishing work without CI.
+Verify scoped planning, migration, and publishing locally before exercising the GitHub Action.

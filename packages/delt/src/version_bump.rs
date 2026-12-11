@@ -1,4 +1,4 @@
-use crate::release_file::BumpType;
+use crate::changeset::BumpType;
 use semver::Version;
 
 /// Apply a version bump according to SemVer rules.

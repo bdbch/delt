@@ -1,66 +1,68 @@
 # Delt GitHub Action
 
-The action creates or updates a version pull request when `.delt/` contains release files. The pull request body is automatically generated from the changelog entries so reviewers can see all changes at a glance. After the pull request is merged, the action sees `.delt/releaseplan.txt` and runs the configured publish command.
-
-## Workflow
+The Action opens one release pull request per active package or named group. A release PR updates versions and changelogs, consumes the target's changesets, and adds a manifest under `.delt/releases/`. After merge, the Action checks out the merge commit and publishes the package versions in that manifest.
 
 ```yaml
-name: Delt Release
-
+name: Release
 on:
   push:
+    branches: [main]
+  workflow_dispatch:
+  pull_request_target:
     branches: [main]
 
 permissions:
   contents: write
   pull-requests: write
+  statuses: write
 
 jobs:
-  release:
+  check-regular-pr:
+    if: github.event_name == 'pull_request_target'
     runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: bdbch/delt@v2
+
+  release:
+    if: github.event_name != 'pull_request_target'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: delt-release-main
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: pnpm
-
       - run: pnpm install --frozen-lockfile
-
-      - uses: bdbch/delt@v1
-        with:
-          # Build native artifacts before `delt release` in real projects.
-          publish: pnpm build && pnpm exec delt release
+      - uses: bdbch/delt@v2
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 ```
 
-The action itself cannot infer how a consuming monorepo builds native artifacts. Use the `publish` input to provide that project-specific command. The `github-token` needs `contents: write` and `pull-requests: write` permissions.
+In the base branch rules, require **Delt / release plan** and enable **Require branches to be up to date before merging**. The release job posts the status on generated release PRs. The `pull_request_target` job posts the same status on regular PRs and checks that they leave release manifests intact. Keep this job separate from builds and publish jobs. Enable pull request creation for GitHub Actions or pass a GitHub App token with the workflow permissions above. Use one concurrency group for every workflow that runs Delt against the same base branch.
 
-The default commands are:
+| Input | Default | Purpose |
+| --- | --- | --- |
+| `github-token` | Workflow token | Push release branches and set pull request statuses. |
+| `cwd` | `.` | Workspace root containing `.delt/config.json`. |
+| `base-branch` | Configured `baseBranch` | Branch receiving release pull requests. |
+| `branch` | `delt-release` | Prefix for stable release branches. |
+| `check` | `pnpm exec delt check --json` | List targets and check a prepared manifest. |
+| `version` | `pnpm exec delt bump` | Prepare the target passed by the Action. |
+| `release` | `pnpm exec delt release` | Publish the manifest passed by the Action. |
+| `pre-publish` | | Optional build command run from the merged checkout. The manifest path is in `DELT_MANIFEST`. |
+| `lockfile` | Detected from the workspace | Override the command that regenerates lockfiles for a release PR. |
+| `commit-message` | `chore: release` | Message for generated release commits. |
+| `pr-title` | `chore: release` | Title prefix. |
+| `setup-git-user` | `true` | Set the Git author to the Actions bot. |
 
-- `pnpm exec delt check --json`
-- `pnpm exec delt bump`
-- no publish command unless `publish` is configured
+`pull-request-numbers` and `manifest-ids` are JSON arrays. `published` is true if the run completed at least one manifest. `has-release` is true when the run found an active target or an unfinished merged manifest.
 
-By default, the Action uses the branch that triggered the workflow as its base branch. Use `cwd`, `base-branch`, `branch`, `check`, `version`, `commit-message`, and `pr-title` to adapt it to a different repository layout or release policy. The pull request body is always generated from the changelog diff and does not need to be configured.
-
-## Releasing the Action
-
-The action is consumed directly from this repository; Marketplace publication is optional. Run the `Release GitHub Action` workflow manually with a semantic version such as `1.0.0`. It creates:
-
-- an immutable release tag such as `v1.0.0`
-- a GitHub release with generated notes
-- the moving major compatibility tag `v1`
-
-Consumers can use the major tag:
-
-```yaml
-- uses: bdbch/delt@v1
-```
-
-For maximum supply-chain pinning, use the commit SHA from the action release instead.
+After a failure, run the workflow again. Delt reads unfinished manifests in base branch history, skips versions already on npm, and waits for older releases of the same package before publishing a newer one. Keep the `delt-published/*` tags. They record completed manifests.

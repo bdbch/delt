@@ -1,36 +1,170 @@
-//! `delt release` — publish packages from a release manifest.
-//!
-//! Reads the release manifest created by a previous `delt bump` and
-//! publishes each package. Supports `--dry-run` and `--tag` override.
+use crate::bump::{apply, plan};
+use crate::config::{Project, Target, TargetKind};
+use crate::error::{DeltError, Result};
+use crate::registry::Registry;
+use crate::release::{Manifest, publish};
+use crate::transaction::lock;
+use crate::workspace::find_workspace_root;
+use inquire::Select;
+use serde_json::json;
+use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
 
-use std::path::Path;
-
-use crate::config::DeltConfig;
-use crate::error::Result;
-use crate::release::{ReleaseManifest, publish_manifest};
-use crate::workspace::{find_workspace_root, load_workspace};
-
-pub fn cmd_release(dry_run: bool, tag_override: Option<&str>) -> Result<()> {
-  let root = find_workspace_root(Path::new("."))?;
-  let workspace = load_workspace(&root)?;
-
-  let (config, config_path) = DeltConfig::load(&root)?;
-  let release_dir = crate::get_release_dir(&root, &config, &config_path);
-
-  let manifest = ReleaseManifest::load(&release_dir)?;
-
-  if manifest.packages.is_empty() {
-    println!("No packages to release.");
+pub fn check(cwd: &Path, machine: bool, manifest: Option<&Path>) -> Result<()> {
+  let project = Project::load(cwd)?;
+  let mut registry = Registry::default();
+  if let Some(path) = manifest {
+    let path = resolve_manifest(cwd, &project, path);
+    let manifest = Manifest::read(&path)?;
+    manifest.validate(&project)?;
+    let blockers = manifest.blockers(&project, &mut registry)?;
+    if machine {
+      println!("{}", json!({ "manifest": manifest, "blockers": blockers }));
+    } else if blockers.is_empty() {
+      println!("Manifest {} is ready to publish.", manifest.id);
+    } else {
+      println!("{}", blockers.join("\n"));
+    }
     return Ok(());
   }
+  let history = Manifest::history(project.root())?;
+  let plans = plan(&project, &history, &mut registry)?;
+  let prepared: Vec<_> = history.iter().filter(|manifest| {
+    manifest.matches_checkout(&project) && !manifest.receipt_path(project.root()).exists()
+  }).map(|manifest| {
+    json!({ "path": relative_path(&project, &manifest.path(project.root())), "manifest": manifest })
+  }).collect();
+  if machine {
+    println!(
+      "{}",
+      json!({ "baseBranch": project.config.base_branch, "targets": plans, "manifests": prepared })
+    );
+  } else {
+    if plans.is_empty() {
+      println!("No pending release targets.");
+    }
+    for plan in plans {
+      plan.print();
+    }
+    for manifest in prepared {
+      println!(
+        "Prepared manifest: {}",
+        manifest["path"].as_str().unwrap_or_default()
+      );
+    }
+  }
+  Ok(())
+}
 
-  println!("Releasing {} package(s):\n", manifest.packages.len());
-  publish_manifest(
-    &manifest,
-    &workspace,
-    &config,
-    &release_dir,
-    dry_run,
-    tag_override,
-  )
+pub fn bump(
+  cwd: &Path,
+  package: Option<String>,
+  group: Option<String>,
+  dry_run: bool,
+) -> Result<()> {
+  let _lock = (!dry_run)
+    .then(|| lock(&find_workspace_root(cwd)?))
+    .transpose()?;
+  let project = Project::load(cwd)?;
+  let history = Manifest::history(project.root())?;
+  let plans = plan(&project, &history, &mut Registry::default())?;
+  if let Some(name) = &package
+    && let Some(group) = project
+      .groups
+      .iter()
+      .find(|group| group.target.kind == TargetKind::Group && group.members.contains(name))
+  {
+    return Err(DeltError::Cli(format!(
+      "{name} belongs to {}. Use `delt bump --group {}`.",
+      group.target.name, group.target.name
+    )));
+  }
+  let selected = package
+    .map(|name| Target {
+      kind: TargetKind::Package,
+      name,
+    })
+    .or_else(|| {
+      group.map(|name| Target {
+        kind: TargetKind::Group,
+        name,
+      })
+    });
+  let plan = if let Some(selected) = selected {
+    plans
+      .iter()
+      .find(|plan| plan.target == selected)
+      .ok_or_else(|| DeltError::Bump(format!("No pending release for {}.", selected.name)))?
+  } else {
+    match plans.as_slice() {
+      [] => return Err(DeltError::Bump("No pending release targets.".into())),
+      [plan] => plan,
+      _ if std::io::stdin().is_terminal() => {
+        let choices = plans
+          .iter()
+          .map(|plan| format!("{} {}", plan.target.selector(), plan.target.name))
+          .collect();
+        let selected = Select::new("Which release should Delt prepare?", choices)
+          .raw_prompt()
+          .map_err(super::prompt_error)?;
+        &plans[selected.index]
+      }
+      _ => {
+        return Err(DeltError::Cli(
+          "Several releases are pending. Pass --package or --group.".into(),
+        ));
+      }
+    }
+  };
+  plan.print();
+  if !dry_run {
+    let path = apply(&project, plan)?;
+    println!("Manifest: {}", relative_path(&project, &path).display());
+  }
+  Ok(())
+}
+
+pub fn release(cwd: &Path, path: Option<&Path>, dry_run: bool) -> Result<()> {
+  let _lock = (!dry_run)
+    .then(|| lock(&find_workspace_root(cwd)?))
+    .transpose()?;
+  let project = Project::load(cwd)?;
+  let manifest = if let Some(path) = path {
+    Manifest::read(&resolve_manifest(cwd, &project, path))?
+  } else {
+    let mut manifests: Vec<_> = Manifest::history(project.root())?
+      .into_iter()
+      .filter(|manifest| {
+        manifest.matches_checkout(&project) && !manifest.receipt_path(project.root()).exists()
+      })
+      .collect();
+    match manifests.len() {
+      0 => {
+        return Err(DeltError::Bump(
+          "No prepared manifests. Run `delt bump` first.".into(),
+        ));
+      }
+      1 => manifests.remove(0),
+      _ => {
+        return Err(DeltError::Bump(
+          "Several releases are prepared. Pass --manifest.".into(),
+        ));
+      }
+    }
+  };
+  publish(&project, &manifest, dry_run)
+}
+
+fn resolve_manifest(cwd: &Path, project: &Project, path: &Path) -> PathBuf {
+  if path.is_absolute() || cwd.join(path).exists() {
+    cwd.join(path)
+  } else {
+    project.root().join(path)
+  }
+}
+
+fn relative_path<'a>(project: &Project, path: &'a Path) -> &'a Path {
+  path
+    .strip_prefix(project.root())
+    .expect("manifest inside workspace")
 }

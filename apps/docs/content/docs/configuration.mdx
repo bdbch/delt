@@ -1,216 +1,39 @@
 ---
 title: Configuration
-description: All configuration options for delt
+description: Configure managed packages, release groups, and workspace defaults.
 ---
 
-delt looks for configuration in the following locations (in order of priority):
-
-1. `.delt/config.json` — in the project root or any parent directory
-2. `delt.json` — in the project root or any parent directory
-3. `.delt.json` — hidden file variant
-
-If no config file is found, delt uses sensible defaults.
-
-## Default config
+Put the workspace configuration in `.delt/config.json` at the repository root.
 
 ```json
 {
-  "$schema": "https://delt.dev/schema.json",
-  "releaseDir": ".delt",
-  "changelog": true,
-  "generatePackagesChangelog": true,
-  "generateGlobalChangelog": false,
-  "updateInternalDependencies": "patch",
+  "configVersion": 2,
   "baseBranch": "main",
-  "access": "public",
-  "syncCargoToml": false,
-  "fixed": [],
-  "linked": [],
-  "preMode": []
+  "packages": ["packages/*"],
+  "fixed": {
+    "core": ["@acme/core", "@acme/schema"]
+  },
+  "linked": {
+    "ui": ["@acme/ui-*", "!@acme/ui-experimental"]
+  }
 }
 ```
 
-## Options
+`packages` selects from discovered workspace packages using root-relative directory paths or globs. Omit it to manage every discovered package.
 
-### `releaseDir`
+- A fixed group releases its members at one version. A stable release applies the highest requested bump to the highest current version in the group.
+- A linked group shares the highest requested bump level. Each package uses its own version and pre-release settings.
+- A package outside a group releases independently.
 
-Default: `".delt"`
+Group patterns match package names. Start a pattern with `!` to exclude its matches. Each package can belong to one group. Delt reports unknown explicit names, overlapping groups, and duplicate group names.
 
-The directory where release files, pre-release state, and the release plan are stored.
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `baseBranch` | `main` | Base branch for release pull requests. |
+| `generatePackagesChangelog` | `true` | Write a changelog for each released package. |
+| `generateGlobalChangelog` | `false` | Also write release notes to the root changelog. |
+| `updateInternalDependencies` | `patch` | Lowest version bump that triggers an internal range update. Also accepts `always`, `minor`, `major`, and `never`. |
+| `access` | `public` | Default npm access. Use `publishConfig.access` to override it for one package. |
+| `syncCargoToml` | `false` | Update the package version in a sibling `Cargo.toml`. |
 
-```json
-{ "releaseDir": ".delt" }
-```
-
-You can change this if you prefer a different name:
-
-```json
-{ "releaseDir": ".changes" }
-```
-
-### `changelog` (legacy)
-
-Default: `true`
-
-Setting this to `false` disables all changelog generation, regardless of the more specific flags below. This exists for backward compatibility.
-
-```json
-{ "changelog": false }
-```
-
-### `generatePackagesChangelog`
-
-Default: `true` (monorepo only)
-
-Generate individual `CHANGELOG.md` files per workspace package. This option only applies
-to monorepos — in single-package projects the setting is ignored and a root-level
-`CHANGELOG.md` is always produced.
-
-```json
-{ "generatePackagesChangelog": false }
-```
-
-### `generateGlobalChangelog`
-
-Default: `false` (monorepo only)
-
-Generate a single `CHANGELOG.md` at the project root aggregating all package changes.
-This option only applies to monorepos — in single-package projects the setting is
-ignored and a root-level `CHANGELOG.md` is always produced.
-
-```json
-{ "generateGlobalChangelog": true }
-```
-
-### `updateInternalDependencies`
-
-Default: `"patch"`
-
-Controls when internal dependency ranges are updated for workspace packages that depend on each other.
-
-| Value      | Behavior                                    |
-| ---------- | ------------------------------------------- |
-| `"always"` | Always update ranges                        |
-| `"patch"`  | Update when dependency got at least a patch |
-| `"minor"`  | Update only for minor or major              |
-| `"major"`  | Update only for major                       |
-| `"never"`  | Never update                                |
-
-```json
-{ "updateInternalDependencies": "minor" }
-```
-
-### `baseBranch`
-
-Default: `"main"`
-
-The base branch of your repository. Used for changelog integration.
-
-```json
-{ "baseBranch": "main" }
-```
-
-### `access`
-
-Default: `"public"`
-
-The default npm access level for publishing. Can be overridden per-package via `publishConfig.access` in `package.json`.
-
-| Value          | Description                          |
-| -------------- | ------------------------------------ |
-| `"public"`     | Publicly accessible on npm           |
-| `"restricted"` | Restricted (requires authentication) |
-
-```json
-{ "access": "restricted" }
-```
-
-### `syncCargoToml`
-
-Default: `false`
-
-When enabled, delt also bumps the version in `Cargo.toml` files that are found alongside `package.json`. This is useful for Rust projects that also publish npm packages (e.g., napi-rs projects).
-
-```json
-{ "syncCargoToml": true }
-```
-
-### `fixed`
-
-Default: `[]`
-
-Groups of packages that **always share the same version**. When any package in a fixed group is bumped, all packages in that group are bumped to the same new version (the highest current version + the highest bump type in the group).
-
-Supports glob patterns and `!` negation:
-
-```json
-{
-  "fixed": [
-    ["@scope/core", "@scope/utils"],
-    ["@scope/design-system", "@scope/theme"],
-    ["@scope/*", "!@scope/standalone"]
-  ]
-}
-```
-
-If `@scope/core` is bumped to `1.3.0` and `@scope/utils` is at `1.2.0`, both end up at `1.3.0`.
-
-### `linked`
-
-Default: `[]`
-
-Groups of packages that **share the same bump type**. When a package in a linked group receives a bump, all packages in that group get the highest bump type found in the group. Each keeps its own version number.
-
-This is a unique delt feature — it sits between "completely independent" and "always the same version" (fixed groups).
-
-Supports glob patterns and `!` negation:
-
-```json
-{
-  "linked": [
-    ["@scope/hooks", "@scope/utils"],
-    ["@scope/ui/*", "!@scope/ui-legacy"]
-  ]
-}
-```
-
-If `@scope/hooks` gets a `minor` bump and `@scope/utils` gets a `patch`, both are treated as `minor`. Each increments from its own current version.
-
-### `preMode`
-
-Default: `[]`
-
-Pre-release mode configuration. Packages listed here automatically produce pre-release versions during bump. See the [Pre-releases](/docs/pre-releases) page for full details.
-
-```json
-{
-  "preMode": [
-    {
-      "tag": "beta",
-      "packages": ["@scope/experimental-*", "@scope/new-feature"]
-    },
-    {
-      "tag": "alpha",
-      "packages": ["@scope/early-access-*"]
-    }
-  ]
-}
-```
-
-Different packages can have different pre-release tags. A package can only be in one pre-mode at a time.
-
-## Creating config
-
-```bash
-# Interactive wizard
-delt init
-
-# Specify custom release directory
-delt init --release-dir .changes
-
-# Skip wizard, use defaults
-delt init --non-interactive
-
-# Overwrite existing config
-delt init --force
-```
+For package-level pre-release settings, see [Pre-releases](/docs/pre-releases). Set registry overrides in `package.json` under `publishConfig.registry`.

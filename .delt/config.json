@@ -1,19 +1,10 @@
 {
-  "schema": "https://oxrelease.dev/schema.json",
-  "releaseDir": ".delt",
-  "changelog": true,
+  "configVersion": 2,
+  "packages": ["packages/*"],
   "generatePackagesChangelog": false,
   "generateGlobalChangelog": true,
   "updateInternalDependencies": "patch",
   "baseBranch": "main",
   "access": "public",
-  "syncCargoToml": true,
-  "fixed": [],
-  "linked": [],
-  "preMode": [
-    {
-      "tag": "alpha",
-      "packages": ["@bdbchgg/delt"]
-    }
-  ]
+  "syncCargoToml": true
 }

@@ -22,6 +22,7 @@
   },
   "files": [
     "bin/",
+    "delt-native.*.node",
     "index.js",
     "index.d.ts"
   ],
@@ -44,12 +45,6 @@
       "aarch64-apple-darwin"
     ]
   },
-  "optionalDependencies": {
-    "@bdbchgg/delt-darwin-arm64": "1.0.0-alpha.4",
-    "@bdbchgg/delt-darwin-x64": "1.0.0-alpha.4",
-    "@bdbchgg/delt-linux-x64-gnu": "1.0.0-alpha.4",
-    "@bdbchgg/delt-win32-x64-msvc": "1.0.0-alpha.4"
-  },
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -60,16 +55,15 @@
   },
   "scripts": {
     "artifacts": "napi artifacts",
-    "build": "napi build --platform --release",
+    "build": "napi build --platform --no-js --release",
     "build:cli": "cargo build --release --bin delt",
-    "build:debug": "napi build --platform",
+    "build:debug": "napi build --platform --no-js",
     "format": "run-p format:prettier format:rs format:toml",
     "format:prettier": "vp fmt .",
     "format:rs": "cargo fmt",
     "format:toml": "taplo format",
     "lint": "vp lint .",
     "prepare": "vp config",
-    "prepublishOnly": "napi prepublish -t npm",
     "test": "ava"
   }
 }

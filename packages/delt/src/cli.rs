@@ -1,112 +1,86 @@
+use crate::changeset::BumpType;
 use clap::{Parser, Subcommand};
+use std::path::PathBuf;
 
-/// delt — A Rust-powered Changesets-like release CLI for monorepos.
-#[derive(Parser, Debug)]
-#[command(
-  name = "delt",
-  version,
-  about = "A Rust-powered release CLI for monorepos"
-)]
+#[derive(Parser)]
+#[command(version, about = "Version and publish workspace packages")]
 pub struct Cli {
   #[command(subcommand)]
-  pub command: Commands,
+  pub command: Command,
 }
 
-#[derive(Subcommand, Debug)]
-pub enum Commands {
-  /// Initialize delt configuration in the project
+#[derive(Subcommand)]
+pub enum Command {
+  /// Create the workspace release configuration.
   Init {
-    /// Overwrite existing config if present
-    #[arg(long, default_value_t = false)]
-    force: bool,
-
-    /// Custom release directory
     #[arg(long)]
-    release_dir: Option<String>,
-
-    /// Skip interactive wizard and use defaults
-    #[arg(long, default_value_t = false)]
+    force: bool,
+    #[arg(long)]
     non_interactive: bool,
   },
-
-  /// Create a new release file
+  /// Create changesets for one or more packages.
   New {
-    /// Package and bump type (e.g., "@scope/pkg:patch")
-    #[arg(long = "package", short = 'p')]
+    bump: Option<BumpType>,
+    #[arg(short, long = "package")]
     packages: Vec<String>,
-
-    /// Summary of the change
     #[arg(long)]
     summary: Option<String>,
-
-    /// Optional details
     #[arg(long)]
     details: Option<String>,
   },
-
-  /// Show pending release files and calculated bumps
+  /// Show pending targets, versions, and blockers.
   Status,
-
-  /// Consume release files and apply version bumps
-  Bump {
-    /// Show what would happen without making changes
-    #[arg(long, default_value_t = false)]
-    dry_run: bool,
-
-    /// Archive release files instead of deleting them
-    #[arg(long, default_value_t = false)]
-    archive: bool,
-  },
-
-  /// Check CI state — exit 0 if release files pending, exit 1 if ready to publish
+  /// Show release targets and prepared manifests for automation.
   Check {
-    /// Print a stable JSON status for automation
     #[arg(long)]
     json: bool,
-  },
-
-  /// Publish all packages from the last bump to npm
-  Release {
-    /// Show what would be published without publishing
-    #[arg(long, default_value_t = false)]
-    dry_run: bool,
-
-    /// Override the npm dist-tag (default: "latest" or pre-release tag)
     #[arg(long)]
-    tag: Option<String>,
+    manifest: Option<PathBuf>,
   },
-
-  /// Manage pre-release mode for packages (omit subcommand for interactive mode)
+  /// Prepare one package or group release.
+  Bump {
+    #[arg(long, conflicts_with = "group")]
+    package: Option<String>,
+    #[arg(long)]
+    group: Option<String>,
+    #[arg(long)]
+    dry_run: bool,
+  },
+  /// Publish the versions in a prepared manifest.
+  Release {
+    #[arg(long)]
+    manifest: Option<PathBuf>,
+    #[arg(long)]
+    dry_run: bool,
+  },
+  /// Manage package pre-release settings.
   Pre {
     #[command(subcommand)]
-    action: Option<PreAction>,
+    action: PreAction,
+  },
+  /// Convert an existing Delt configuration and changesets to v2.
+  Migrate {
+    #[arg(long)]
+    dry_run: bool,
   },
 }
 
-#[derive(Subcommand, Debug)]
+#[derive(Subcommand)]
 pub enum PreAction {
-  /// Enter pre-release mode for packages with the given tag
+  /// Set or change a package's pre-release tag.
   Enter {
-    /// Pre-release tag (e.g., "beta", "alpha", "rc")
+    #[arg(required_unless_present = "tag", conflicts_with = "tag")]
+    name: Option<String>,
     #[arg(long)]
-    tag: String,
-
-    /// Package name or glob pattern (repeatable)
-    #[arg(long = "package", short = 'p')]
+    tag: Option<String>,
+    #[arg(short, long = "package")]
     packages: Vec<String>,
-
-    /// Force migration (move package from one tag to another)
-    #[arg(long, default_value_t = false)]
-    force: bool,
   },
-
-  /// Exit pre-release mode for packages
+  /// Schedule promotion to a stable version.
   Exit {
-    /// Package name or glob pattern (repeatable)
-    #[arg(long = "package", short = 'p')]
+    #[arg(short, long = "package")]
     packages: Vec<String>,
   },
-
-  /// Show pre-release status
+  /// Show configured pre-release tags.
   Status,
 }

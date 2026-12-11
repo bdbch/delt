@@ -1,99 +1,14 @@
 ---
 title: GitHub Action
-description: Create version pull requests and publish Delt releases from GitHub Actions
+description: Review and merge package or group release pull requests and publish the approved versions.
 ---
 
-Delt provides a GitHub Action that automates the release workflow:
+Run the Action on pushes to the base branch. Install Delt v2 and use a full checkout. Give the workflow write permissions for contents, pull requests, and statuses.
 
-1. Release files are merged into `main`.
-2. The Action runs `delt bump` on a release branch and opens or updates a version pull request.
-3. After the version pull request is merged, the Action sees the release plan and runs the publish command.
+Use the [workflow example](https://github.com/bdbch/delt/blob/main/ACTION.md) to set up two jobs. The release job runs on base branch pushes and manual retries. The regular PR check runs on `pull_request_target` and verifies that the PR leaves release manifests intact.
 
-This keeps version changes and changelogs reviewable before anything is published.
+Use the same concurrency group for every release run targeting one base branch. Require **Delt / release plan** and require branches to be up to date in the base branch rules.
 
-## Setup
+Review the version changes, changelogs, and manifest in a release PR. Merge the PR to publish only its approved packages and tags. Other release PRs can remain open.
 
-Create `.github/workflows/release.yml`:
-
-```yaml
-name: Delt Release
-
-on:
-  push:
-    branches: [main]
-
-permissions:
-  contents: write
-  pull-requests: write
-
-jobs:
-  release:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - run: pnpm install --frozen-lockfile
-
-      - uses: bdbch/delt@v1
-        with:
-          publish: pnpm build && pnpm exec delt release
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-```
-
-The `GITHUB_TOKEN` must be allowed to write repository contents and pull requests. Add `NPM_TOKEN` as a repository secret with permission to publish the packages.
-
-## Native Builds
-
-The Action does not guess how a repository builds its packages. The `publish` input is a shell command, so it can build native artifacts before calling `delt release`:
-
-```yaml
-with:
-  publish: |
-    pnpm build:native
-    pnpm exec delt release
-```
-
-The command only runs after a version pull request has been merged and a release plan exists.
-
-## Inputs
-
-| Input            | Default                        | Description                                      |
-| ---------------- | ------------------------------ | ------------------------------------------------ |
-| `github-token`   | `${{ github.token }}`          | Token for branches and pull requests             |
-| `cwd`            | `.`                            | Working directory containing Delt configuration |
-| `base-branch`    | Triggering branch              | Target branch for the version pull request       |
-| `branch`         | `delt-release`                | Version pull request branch                      |
-| `check`          | `pnpm exec delt check --json` | Release state command                            |
-| `version`        | `pnpm exec delt bump`         | Version and changelog command                    |
-| `publish`        | none                           | Build and publish command                        |
-| `commit-message` | `chore: version packages`      | Version branch commit message                    |
-| `pr-title`       | `chore: version packages`      | Version pull request title                       |
-
-Use `check --json` for custom check commands. Delt returns `pending_releases`, `ready_to_release`, or `nothing_to_release`.
-
-## Action Versions
-
-The Action is consumed directly from the Delt repository; Marketplace publication is optional. The `Release GitHub Action` workflow creates immutable version tags and updates the major compatibility tag:
-
-```yaml
-- uses: bdbch/delt@v1
-```
-
-For stricter supply-chain pinning, replace `v1` with the commit SHA from a specific action release.
-
-## Outputs
-
-| Output                | Description                                    |
-| --------------------- | ---------------------------------------------- |
-| `published`           | `true` when the publish command ran            |
-| `has-release`         | `true` when release files or a plan were found |
-| `pull-request-number` | Created or updated version PR number           |
+To retry a failed release, run the workflow again. It resumes the same manifest and skips exact versions already published. Keep the `delt-published/*` tags so future runs can identify completed manifests.
