@@ -70,20 +70,7 @@ pub fn new(
     }
     _ => summary,
   };
-  let mut created = Vec::new();
-  for (name, bump) in changes {
-    match create(project.package_dir(&name), bump, &body) {
-      Ok(path) => created.push(path),
-      Err(error) => {
-        for path in created {
-          std::fs::remove_file(path)?;
-        }
-        return Err(error);
-      }
-    }
-  }
-  for path in created {
-    println!("Created {}.", path.display());
-  }
+  let path = create(project.root(), &changes, &body)?;
+  println!("Created {}.", path.display());
   Ok(())
 }

@@ -3,12 +3,13 @@ use crate::changelog::{
   ChangelogEntry, generate_changelog_section, generate_global_changelog_section,
   group_changes_by_type, prepend_section,
 };
-use crate::changeset::{BumpType, discover};
+use crate::changeset::{BumpType, discover, render};
 use crate::config::{Project, json_bytes};
 use crate::error::{DeltError, Result};
 use crate::release::Manifest;
 use crate::transaction::{Transaction, read_optional};
 use crate::workspace::PackageJson;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 /// Prepare the files and immutable manifest for one release target.
@@ -125,20 +126,38 @@ pub fn apply(project: &Project, plan: &Plan) -> Result<PathBuf> {
     )));
   }
   transaction.write(path.clone(), json_bytes(&manifest)?);
+  let current: HashMap<_, _> = discover(project.root(), project.solo_package())?
+    .into_iter()
+    .map(|file| (file.path.clone(), file))
+    .collect();
+  // Remove only entries checked against this plan, so an entry added during planning survives.
+  let mut consumed: HashMap<PathBuf, HashSet<&str>> = HashMap::new();
   for package in &plan.packages {
-    let current = discover(project.package_dir(&package.name))?;
     for changeset in &package.changesets {
       let path = project.root().join(&changeset.path);
+      let Some(file) = current.get(&path) else {
+        return Err(DeltError::Bump(format!(
+          "{} changed while preparing the release. Run the command again.",
+          path.display()
+        )));
+      };
       // An editor may change a changeset while planning waits for npm.
-      if !current.iter().any(|found| {
-        found.path == path && found.bump == changeset.bump && found.body == changeset.body
-      }) {
+      if file.entries.get(&package.name) != Some(&changeset.bump) || file.body != changeset.body {
         return Err(DeltError::Bump(format!(
           "{} changed while preparing the release. Run the command again.",
           path.display()
         )));
       }
+      consumed.entry(path).or_default().insert(&package.name);
+    }
+  }
+  for (path, packages) in consumed {
+    let file = &current[&path];
+    let remaining = file.without(&packages);
+    if remaining.is_empty() {
       transaction.remove(path);
+    } else {
+      transaction.write(path, render(&remaining, &format!("\n{}\n", file.body)));
     }
   }
   transaction.commit()?;

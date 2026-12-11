@@ -15,6 +15,25 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Map each changeset left behind by an interrupted prepare to the packages its manifest released.
+pub fn interrupted_entries<'a>(
+  history: &'a [Manifest],
+  project: &Project,
+) -> HashMap<PathBuf, HashSet<&'a str>> {
+  let mut consumed: HashMap<PathBuf, HashSet<&str>> = HashMap::new();
+  for manifest in history {
+    for path in manifest.leftover_changesets(project) {
+      consumed.entry(path).or_default().extend(
+        manifest
+          .packages
+          .iter()
+          .map(|package| package.name.as_str()),
+      );
+    }
+  }
+  consumed
+}
+
 pub const MANIFEST_DIR: &str = ".delt/releases";
 pub const RECEIPT_DIR: &str = ".delt/published";
 
@@ -148,19 +167,18 @@ impl Manifest {
     if !self.matches_checkout(project) || self.receipt_path(project.root()).exists() {
       return Vec::new();
     }
-    let allowed_dirs: Vec<(PathBuf, PathBuf)> = self
-      .packages
-      .iter()
-      .filter_map(|item| project.workspace.packages.get(&item.name))
-      .filter_map(|pkg| {
-        let dir = pkg.dir.join(CHANGESETS_DIR);
-        let canonical_pkg = pkg.dir.canonicalize().ok()?;
-        let canonical_dir = dir.canonicalize().ok()?;
-        (fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir())
-          && canonical_dir.starts_with(&canonical_pkg))
-        .then_some((dir, canonical_pkg))
-      })
-      .collect();
+    let changesets_dir = project.root().join(CHANGESETS_DIR);
+    let Ok(canonical_root) = project.root().canonicalize() else {
+      return Vec::new();
+    };
+    let Ok(canonical_dir) = changesets_dir.canonicalize() else {
+      return Vec::new();
+    };
+    if !fs::symlink_metadata(&changesets_dir).is_ok_and(|meta| meta.is_dir())
+      || !canonical_dir.starts_with(&canonical_root)
+    {
+      return Vec::new();
+    }
     self
       .changesets
       .iter()
@@ -174,12 +192,10 @@ impl Manifest {
         }
         let path = project.root().join(rel);
         let parent = path.parent()?;
-        let in_allowed_dir = allowed_dirs.iter().any(|(dir, canonical_pkg)| {
-          dir == parent
-            && parent
-              .canonicalize()
-              .is_ok_and(|resolved| resolved.starts_with(canonical_pkg))
-        });
+        let in_allowed_dir = parent == changesets_dir
+          && parent
+            .canonicalize()
+            .is_ok_and(|resolved| resolved.starts_with(&canonical_root));
         if !in_allowed_dir
           || path.extension().is_none_or(|ext| ext != "md")
           || path.file_name().is_none_or(|name| name == "README.md")
