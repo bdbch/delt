@@ -141,10 +141,7 @@ pub fn validate_tag(tag: &str) -> Result<()> {
       .bytes()
       .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
     || tag == "latest"
-    || semver::VersionReq::parse(tag).is_ok()
-    || tag
-      .strip_prefix(['v', 'V'])
-      .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+    || semver::VersionReq::parse(tag.strip_prefix(['v', 'V']).unwrap_or(tag)).is_ok()
   {
     return Err(DeltError::Version(format!(
       "Invalid pre-release tag {tag:?}"
@@ -393,7 +390,10 @@ mod tests {
   #[test]
   fn rejects_tags_npm_reads_as_ranges() {
     assert!(validate_tag("beta").is_ok());
+    assert!(validate_tag("v1beta").is_ok());
+    assert!(validate_tag("v8-canary").is_ok());
     assert!(validate_tag("v1").is_err());
     assert!(validate_tag("V2").is_err());
+    assert!(validate_tag("v1.2.3").is_err());
   }
 }

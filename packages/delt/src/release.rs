@@ -1,7 +1,7 @@
 use crate::bump::{
   Plan, Requirement, check_requirements, dependency_name, matches_version, published_range,
 };
-use crate::changeset::BumpType;
+use crate::changeset::{BumpType, CHANGESETS_DIR};
 use crate::config::{Project, Target, read_json};
 use crate::error::{DeltError, Result};
 use crate::prerelease::series;
@@ -11,7 +11,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -29,7 +29,38 @@ pub struct Manifest {
   pub requirements: Vec<Requirement>,
   /// Changesets this release consumed, relative to the workspace root.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
-  pub changesets: Vec<String>,
+  pub changesets: Vec<RecordedChangeset>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RecordedChangeset {
+  Path(String),
+  WithDigest { path: String, digest: String },
+}
+
+impl RecordedChangeset {
+  fn path(&self) -> &str {
+    match self {
+      Self::Path(path) | Self::WithDigest { path, .. } => path,
+    }
+  }
+
+  fn digest(&self) -> Option<&str> {
+    match self {
+      Self::Path(_) => None,
+      Self::WithDigest { digest, .. } => Some(digest),
+    }
+  }
+}
+
+fn content_digest(bytes: &[u8]) -> String {
+  let mut hash: u64 = 0xcbf29ce484222325;
+  for &byte in bytes {
+    hash ^= u64::from(byte);
+    hash = hash.wrapping_mul(0x100000001b3);
+  }
+  format!("{hash:016x}")
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,21 +131,59 @@ impl Manifest {
         .packages
         .iter()
         .flat_map(|package| &package.changesets)
-        .map(|changeset| portable_path(&changeset.path))
-        .collect(),
+        .map(|changeset| {
+          let full_path = project.root().join(&changeset.path);
+          let bytes = fs::read(&full_path)?;
+          Ok(RecordedChangeset::WithDigest {
+            path: portable_path(&changeset.path),
+            digest: content_digest(&bytes),
+          })
+        })
+        .collect::<Result<Vec<_>>>()?,
     })
   }
 
   /// Changesets of an installed manifest that an interrupted prepare left behind.
   pub fn leftover_changesets(&self, project: &Project) -> Vec<PathBuf> {
-    if !self.matches_checkout(project) {
+    if !self.matches_checkout(project) || self.receipt_path(project.root()).exists() {
       return Vec::new();
     }
+    let allowed_dirs: Vec<PathBuf> = self
+      .packages
+      .iter()
+      .filter_map(|item| project.workspace.packages.get(&item.name))
+      .map(|pkg| pkg.dir.join(CHANGESETS_DIR))
+      .collect();
     self
       .changesets
       .iter()
-      .map(|path| project.root().join(path))
-      .filter(|path| path.exists())
+      .filter_map(|entry| {
+        let rel = entry.path();
+        if !Path::new(rel)
+          .components()
+          .all(|component| matches!(component, Component::Normal(_)))
+        {
+          return None;
+        }
+        let path = project.root().join(rel);
+        let in_allowed_dir = path
+          .parent()
+          .is_some_and(|parent| allowed_dirs.iter().any(|dir| dir == parent));
+        if !in_allowed_dir
+          || path.extension().is_none_or(|ext| ext != "md")
+          || path.file_name().is_none_or(|name| name == "README.md")
+          || !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())
+        {
+          return None;
+        }
+        if let Some(expected) = entry.digest() {
+          let bytes = fs::read(&path).ok()?;
+          if content_digest(&bytes) != expected {
+            return None;
+          }
+        }
+        Some(path)
+      })
       .collect()
   }
 
@@ -467,7 +536,11 @@ fn publish_registry(project: &Project, item: &ReleasePackage) -> Result<Option<S
       ));
     }
     let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if !value.is_empty() && value != "undefined" {
+    if !value.is_empty()
+      && value != "undefined"
+      && value != "null"
+      && (value.starts_with("http://") || value.starts_with("https://"))
+    {
       return Ok(Some(value));
     }
   }
@@ -520,5 +593,68 @@ fn portable_path(path: &Path) -> String {
       .map(|component| component.to_string_lossy())
       .collect::<Vec<_>>()
       .join("/")
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::config::TargetKind;
+  use tempfile::tempdir;
+
+  #[test]
+  fn leftover_changesets_ignores_unsafe_paths_and_recreated_files() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join(".delt/changesets")).unwrap();
+    fs::write(
+      root.join("package.json"),
+      r#"{"name":"solo","version":"1.0.1"}"#,
+    )
+    .unwrap();
+    fs::write(root.join(".delt/config.json"), r#"{"configVersion":2}"#).unwrap();
+    fs::write(root.join("victim.txt"), "keep").unwrap();
+    let original = b"---\nbump: patch\n---\n\nFix bug\n";
+    let recreated = b"---\nbump: minor\n---\n\nFix bug\n";
+    fs::write(root.join(".delt/changesets/fix-bug.md"), recreated).unwrap();
+    fs::write(root.join(".delt/changesets/same.md"), original).unwrap();
+
+    let project = Project::load(root).unwrap();
+    let manifest = Manifest {
+      manifest_version: 1,
+      id: "00000000000000000000000000000001-00000001".into(),
+      target: Target {
+        kind: TargetKind::Package,
+        name: "solo".into(),
+      },
+      base_commit: None,
+      packages: vec![ReleasePackage {
+        name: "solo".into(),
+        path: ".".into(),
+        old_version: Version::parse("1.0.0").unwrap(),
+        version: Version::parse("1.0.1").unwrap(),
+        bump: Some(BumpType::Patch),
+        tag: "latest".into(),
+        private: false,
+        registry: None,
+        access: "public".into(),
+      }],
+      requirements: Vec::new(),
+      changesets: vec![
+        RecordedChangeset::Path("../victim.txt".into()),
+        RecordedChangeset::Path("victim.txt".into()),
+        RecordedChangeset::WithDigest {
+          path: ".delt/changesets/fix-bug.md".into(),
+          digest: content_digest(original),
+        },
+        RecordedChangeset::WithDigest {
+          path: ".delt/changesets/same.md".into(),
+          digest: content_digest(original),
+        },
+      ],
+    };
+
+    let leftovers = manifest.leftover_changesets(&project);
+    assert_eq!(leftovers, vec![root.join(".delt/changesets/same.md")]);
   }
 }

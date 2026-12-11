@@ -172,6 +172,9 @@ pub fn dependency_name(
 
 pub fn published_range(spec: &str, version: &Version) -> String {
   let (_, aliased_range) = alias(spec);
+  if spec.starts_with("npm:") && aliased_range.is_none() {
+    return "latest".into();
+  }
   let range = aliased_range.unwrap_or_else(|| spec.strip_prefix("workspace:").unwrap_or(spec));
   if !spec.starts_with("workspace:") {
     return range.into();
@@ -253,5 +256,12 @@ mod tests {
     assert!(matches_version("v1.2.3", &version));
     assert!(matches_version(">=v1.0.0 <v2.0.0", &version));
     assert!(!matches_version("v1.2.4", &version));
+  }
+
+  #[test]
+  fn resolves_versionless_npm_alias_to_latest() {
+    let version = Version::parse("1.0.0").unwrap();
+    assert_eq!(published_range("npm:external", &version), "latest");
+    assert_eq!(published_range("npm:external@^1.0.0", &version), "^1.0.0");
   }
 }

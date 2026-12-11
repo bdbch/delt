@@ -32,8 +32,21 @@ fn lock_path(root: &Path) -> Result<PathBuf> {
   if let Ok(output) = output
     && output.status.success()
   {
+    #[cfg(unix)]
+    {
+      use std::os::unix::ffi::OsStringExt;
+      let mut bytes = output.stdout;
+      while bytes
+        .last()
+        .is_some_and(|byte| matches!(byte, b'\n' | b'\r'))
+      {
+        bytes.pop();
+      }
+      return Ok(PathBuf::from(std::ffi::OsString::from_vec(bytes)));
+    }
+    #[cfg(not(unix))]
     return Ok(PathBuf::from(
-      String::from_utf8_lossy(&output.stdout).trim(),
+      String::from_utf8_lossy(&output.stdout).trim_end_matches(['\r', '\n']),
     ));
   }
   let mut key = DefaultHasher::new();
