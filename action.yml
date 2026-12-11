@@ -1,5 +1,5 @@
 name: Delt Release
-description: Create and update a Delt version pull request, then publish after it is merged.
+description: Prepare package and group release pull requests and publish their merged manifests.
 author: bdbch
 
 inputs:
@@ -12,28 +12,34 @@ inputs:
     required: false
     default: .
   base-branch:
-    description: Branch receiving the version pull request. Defaults to the branch that triggered the workflow.
+    description: Base branch for release pull requests. Defaults to baseBranch in the Delt config.
     required: false
-    default: ${{ github.ref_name }}
   branch:
-    description: Branch used for the version pull request.
+    description: Prefix for Delt release branches.
     required: false
     default: delt-release
   check:
-    description: Command used to determine whether Delt needs versioning or publishing.
+    description: Command used to list targets and check a prepared manifest.
     required: false
     default: pnpm exec delt check --json
   version:
-    description: Command that consumes Delt release files and creates the release plan.
+    description: Command that prepares a release. Delt appends a package or group selector.
     required: false
     default: pnpm exec delt bump
-  publish:
-    description: Command that builds and publishes packages after the version PR is merged.
+  release:
+    description: Command that publishes a merged release. Delt appends its manifest path.
+    required: false
+    default: pnpm exec delt release
+  pre-publish:
+    description: Optional build command run at the merged commit with DELT_MANIFEST set.
+    required: false
+  lockfile:
+    description: Optional command to regenerate shared lockfiles after preparing a release.
     required: false
   commit-message:
     description: Commit message used on the version branch.
     required: false
-    default: 'chore: version packages'
+    default: 'chore: release'
   pr-title:
     description: Title of the version pull request.
     required: false
@@ -48,8 +54,10 @@ outputs:
     description: Whether the publish command ran successfully.
   has-release:
     description: Whether Delt found release files or a release plan.
-  pull-request-number:
-    description: Number of the created or updated version pull request.
+  pull-request-numbers:
+    description: JSON array of open release pull request numbers.
+  manifest-ids:
+    description: JSON array of manifest IDs published by this run.
 
 runs:
   using: node24

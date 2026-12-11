@@ -6,6 +6,7 @@ use std::path::Path;
 
 /// Represents a package.json file. Includes only fields we care about.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PackageJson {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub name: Option<String>,
@@ -47,15 +48,6 @@ impl PackageJson {
     Ok(pkg)
   }
 
-  /// Write a package.json file with 2-space indentation.
-  pub fn write(path: &Path, pkg: &Self) -> Result<()> {
-    let json_str = serde_json::to_string_pretty(pkg)?;
-    let with_newline = json_str + "\n";
-    std::fs::write(path, with_newline)
-      .map_err(|e| DeltError::Package(format!("Failed to write {}: {}", path.display(), e)))?;
-    Ok(())
-  }
-
   /// Get the version as a semver Version.
   pub fn semver_version(&self) -> Result<semver::Version> {
     let v = self
@@ -70,6 +62,47 @@ impl PackageJson {
   pub fn set_version(&mut self, version: &semver::Version) {
     self.version = Some(version.to_string());
   }
+
+  pub fn dependency_fields(
+    &self,
+  ) -> impl Iterator<Item = (DependencyKind, &IndexMap<String, String>)> {
+    [
+      (DependencyKind::Runtime, self.dependencies.as_ref()),
+      (DependencyKind::Peer, self.peer_dependencies.as_ref()),
+      (
+        DependencyKind::Optional,
+        self.optional_dependencies.as_ref(),
+      ),
+      (DependencyKind::Dev, self.dev_dependencies.as_ref()),
+    ]
+    .into_iter()
+    .filter_map(|(kind, field)| field.map(|field| (kind, field)))
+  }
+
+  pub fn dependencies_mut(
+    &mut self,
+    kind: DependencyKind,
+  ) -> Option<&mut IndexMap<String, String>> {
+    match kind {
+      DependencyKind::Runtime => self.dependencies.as_mut(),
+      DependencyKind::Peer => self.peer_dependencies.as_mut(),
+      DependencyKind::Optional => self.optional_dependencies.as_mut(),
+      DependencyKind::Dev => self.dev_dependencies.as_mut(),
+    }
+  }
+
+  pub fn publish_setting(&self, key: &str) -> Option<&str> {
+    self.extra.get("publishConfig")?.get(key)?.as_str()
+  }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DependencyKind {
+  Runtime,
+  Peer,
+  Optional,
+  Dev,
 }
 
 /// Given a current dependency range like "^1.2.3", "~0.4.0", "workspace:^1.0.0", etc.,
@@ -135,8 +168,7 @@ fn compute_simple_range(
 
     if version_matches {
       // Construct the new version with the same prefix
-      let new_ver_str = format_version_like(rest, new_version);
-      return format!("{}{}", prefix, new_ver_str);
+      return format!("{prefix}{new_version}");
     }
   }
 
@@ -178,19 +210,6 @@ fn get_range_prefix(range: &str) -> &str {
     "<"
   } else {
     ""
-  }
-}
-
-/// Format a new version string to match the precision of the old version string.
-fn format_version_like(old_version_str: &str, new_version: &semver::Version) -> String {
-  let parts: Vec<&str> = old_version_str.split('.').collect();
-  match parts.len() {
-    1 => format!("{}", new_version.major),
-    2 => format!("{}.{}", new_version.major, new_version.minor),
-    _ => format!(
-      "{}.{}.{}",
-      new_version.major, new_version.minor, new_version.patch
-    ),
   }
 }
 

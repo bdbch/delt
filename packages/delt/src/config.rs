@@ -1,9 +1,15 @@
 use crate::error::{DeltError, Result};
+use crate::workspace::{Workspace, find_workspace_root, load_workspace};
+use glob::{MatchOptions, Pattern};
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
+use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The update-internal-dependencies strategy.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub const CONFIG_PATH: &str = ".delt/config.json";
+pub const PACKAGE_CONFIG_PATH: &str = ".delt/package-config.json";
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum InternalDepUpdate {
   Always,
@@ -14,20 +20,7 @@ pub enum InternalDepUpdate {
   Never,
 }
 
-impl InternalDepUpdate {
-  pub fn bump_priority(&self) -> u8 {
-    match self {
-      InternalDepUpdate::Never => 0,
-      InternalDepUpdate::Major => 4,
-      InternalDepUpdate::Minor => 3,
-      InternalDepUpdate::Patch => 2,
-      InternalDepUpdate::Always => 1,
-    }
-  }
-}
-
-/// The access level for publishing.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Access {
   #[default]
@@ -35,370 +28,372 @@ pub enum Access {
   Restricted,
 }
 
-impl std::fmt::Display for Access {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Access {
+  pub fn as_str(self) -> &'static str {
     match self {
-      Access::Public => write!(f, "public"),
-      Access::Restricted => write!(f, "restricted"),
+      Self::Public => "public",
+      Self::Restricted => "restricted",
     }
   }
 }
 
-/// Schema for delt.json config.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeltConfig {
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PackageConfig {
   #[serde(skip_serializing_if = "Option::is_none")]
-  pub schema: Option<String>,
+  pub pre_release: Option<String>,
+}
 
-  #[serde(default = "default_release_dir")]
-  pub release_dir: String,
-
-  /// Deprecated: use `generate_packages_changelog` instead.
-  /// If set explicitly, it maps to `generate_packages_changelog`.
-  #[serde(default = "default_changelog")]
-  pub changelog: bool,
-
-  /// Generate individual CHANGELOG.md files per workspace package.
-  #[serde(default = "default_generate_packages_changelog")]
-  pub generate_packages_changelog: bool,
-
-  /// Generate a single global CHANGELOG.md in the project root.
-  #[serde(default = "default_generate_global_changelog")]
-  pub generate_global_changelog: bool,
-
-  #[serde(default = "default_update_internal_deps")]
-  pub update_internal_dependencies: InternalDepUpdate,
-
-  #[serde(default = "default_base_branch")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeltConfig {
+  pub config_version: u32,
   pub base_branch: String,
-
-  #[serde(default)]
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub packages: Option<Vec<String>>,
+  #[serde(
+    deserialize_with = "unique_groups",
+    skip_serializing_if = "IndexMap::is_empty"
+  )]
+  pub fixed: IndexMap<String, Vec<String>>,
+  #[serde(
+    deserialize_with = "unique_groups",
+    skip_serializing_if = "IndexMap::is_empty"
+  )]
+  pub linked: IndexMap<String, Vec<String>>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub package: Option<PackageConfig>,
+  pub generate_packages_changelog: bool,
+  pub generate_global_changelog: bool,
+  pub update_internal_dependencies: InternalDepUpdate,
   pub access: Access,
-
-  /// When enabled, also bump the version in Cargo.toml files
-  /// that are found alongside package.json.
-  #[serde(default)]
   pub sync_cargo_toml: bool,
-
-  /// Groups of packages that always share the same version.
-  /// When any package in a fixed group is bumped, all packages
-  /// in that group are bumped to the same new version.
-  #[serde(default)]
-  pub fixed: Vec<Vec<String>>,
-
-  /// Groups of packages that share the same bump type.
-  /// When a package in a linked group receives a bump, all
-  /// packages in that group receive the same bump type.
-  #[serde(default)]
-  pub linked: Vec<Vec<String>>,
-
-  /// Pre-release mode configuration.
-  /// Packages listed here will produce pre-release versions (e.g., `2.0.0-beta.1`).
-  #[serde(default)]
-  pub pre_mode: Vec<PreModeEntry>,
 }
 
-/// A single pre-release mode entry.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PreModeEntry {
-  /// The pre-release tag (e.g., "beta", "alpha", "rc").
-  pub tag: String,
+fn unique_groups<'de, D>(
+  deserializer: D,
+) -> std::result::Result<IndexMap<String, Vec<String>>, D::Error>
+where
+  D: serde::Deserializer<'de>,
+{
+  struct Groups;
+  impl<'de> serde::de::Visitor<'de> for Groups {
+    type Value = IndexMap<String, Vec<String>>;
 
-  /// Package name patterns (supports glob and `!` negation, same as `fixed`/`linked`).
-  pub packages: Vec<String>,
-}
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+      formatter.write_str("named package groups")
+    }
 
-/// Information about which changelog mode(s) are active for a given run.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ChangelogMode {
-  /// Generate per-package CHANGELOG.md files.
-  pub per_package: bool,
-  /// Generate a root-level CHANGELOG.md aggregating all changes.
-  pub global: bool,
-}
-
-fn default_release_dir() -> String {
-  ".delt".to_string()
-}
-
-fn default_changelog() -> bool {
-  true
-}
-
-fn default_generate_packages_changelog() -> bool {
-  true
-}
-
-fn default_generate_global_changelog() -> bool {
-  false
-}
-
-fn default_update_internal_deps() -> InternalDepUpdate {
-  InternalDepUpdate::Patch
-}
-
-fn default_base_branch() -> String {
-  "main".to_string()
+    fn visit_map<M: serde::de::MapAccess<'de>>(
+      self,
+      mut map: M,
+    ) -> std::result::Result<Self::Value, M::Error> {
+      let mut groups = IndexMap::new();
+      while let Some((name, members)) = map.next_entry::<String, Vec<String>>()? {
+        if groups.insert(name.clone(), members).is_some() {
+          return Err(serde::de::Error::custom(format!(
+            "Duplicate group name {name}"
+          )));
+        }
+      }
+      Ok(groups)
+    }
+  }
+  deserializer.deserialize_map(Groups)
 }
 
 impl Default for DeltConfig {
   fn default() -> Self {
     Self {
-      schema: Some("https://delt.dev/schema.json".to_string()),
-      release_dir: default_release_dir(),
-      changelog: default_changelog(),
-      generate_packages_changelog: default_generate_packages_changelog(),
-      generate_global_changelog: default_generate_global_changelog(),
-      update_internal_dependencies: default_update_internal_deps(),
-      base_branch: default_base_branch(),
+      config_version: 2,
+      base_branch: "main".into(),
+      packages: None,
+      fixed: IndexMap::new(),
+      linked: IndexMap::new(),
+      package: None,
+      generate_packages_changelog: true,
+      generate_global_changelog: false,
+      update_internal_dependencies: InternalDepUpdate::Patch,
       access: Access::Public,
       sync_cargo_toml: false,
-      fixed: vec![],
-      linked: vec![],
-      pre_mode: vec![],
     }
   }
 }
 
-impl DeltConfig {
-  /// Determine the effective changelog mode for the current run.
-  ///
-  /// Rules:
-  /// - Legacy `changelog: false` disables all changelog generation.
-  /// - In a solo repo (single package, non-monorepo), `generate_packages_changelog`
-  ///   and `generate_global_changelog` are monorepo-only concepts — a root-level
-  ///   `CHANGELOG.md` is always produced when changelogs are enabled.
-  /// - In a monorepo, the two flags control per-package and/or global generation.
-  pub fn changelog_mode(&self, is_solo_repo: bool) -> ChangelogMode {
-    // Legacy `changelog: false` disables changelogs entirely
-    if !self.changelog {
-      return ChangelogMode {
-        per_package: false,
-        global: false,
-      };
-    }
+pub fn config_error(path: &Path, error: impl std::fmt::Display) -> DeltError {
+  DeltError::Config(format!("{}: {error}", path.display()))
+}
 
-    // Solo (non-monorepo) repos: always produce a root-level CHANGELOG.md.
-    // Per-package vs global distinction is irrelevant for a single package.
-    if is_solo_repo {
-      return ChangelogMode {
-        per_package: false,
-        global: true,
-      };
-    }
+pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+  let content = fs::read_to_string(path).map_err(|error| config_error(path, error))?;
+  serde_json::from_str(&content).map_err(|error| config_error(path, error))
+}
 
-    // Monorepo: respect the explicit per-package / global flags.
-    ChangelogMode {
-      per_package: self.generate_packages_changelog,
-      global: self.generate_global_changelog,
+pub fn json_bytes(value: &impl Serialize) -> Result<Vec<u8>> {
+  let mut bytes = serde_json::to_vec_pretty(value)?;
+  bytes.push(b'\n');
+  Ok(bytes)
+}
+
+pub fn validate_tag(tag: &str) -> Result<()> {
+  if !tag.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+    || !tag
+      .bytes()
+      .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    || tag == "latest"
+    || semver::VersionReq::parse(tag.strip_prefix(['v', 'V']).unwrap_or(tag)).is_ok()
+  {
+    return Err(DeltError::Version(format!(
+      "Invalid pre-release tag {tag:?}"
+    )));
+  }
+  Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TargetKind {
+  Group,
+  Package,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Target {
+  pub kind: TargetKind,
+  pub name: String,
+}
+
+impl Target {
+  pub fn selector(&self) -> &'static str {
+    match self.kind {
+      TargetKind::Group => "--group",
+      TargetKind::Package => "--package",
     }
   }
 }
 
-pub(crate) const CONFIG_FILE_NAMES: &[&str] = &[".delt/config.json", "delt.json", ".delt.json"];
+pub struct Group {
+  pub target: Target,
+  pub fixed: bool,
+  pub members: Vec<String>,
+}
 
-pub fn find_existing_config(start_dir: &std::path::Path) -> Option<std::path::PathBuf> {
-  let mut current = Some(start_dir);
-  while let Some(dir) = current {
-    for name in CONFIG_FILE_NAMES {
-      let path = dir.join(name);
-      if path.exists() {
-        return Some(path);
+pub struct Project {
+  pub workspace: Workspace,
+  pub config: DeltConfig,
+  pub groups: Vec<Group>,
+  pub packages: IndexMap<String, PackageConfig>,
+}
+
+impl Project {
+  /// Load the root config and the managed packages from a workspace directory.
+  pub fn load(start: &Path) -> Result<Self> {
+    let root = find_workspace_root(start)?;
+    let path = root.join(CONFIG_PATH);
+    if !path.exists() {
+      return Err(config_error(&path, "Run `delt init` or `delt migrate`."));
+    }
+    let config: DeltConfig = read_json(&path)?;
+    Self::from_config(load_workspace(&root)?, config)
+  }
+
+  pub fn from_config(workspace: Workspace, config: DeltConfig) -> Result<Self> {
+    let path = workspace.root.join(CONFIG_PATH);
+    if config.config_version != 2 {
+      return Err(config_error(
+        &path,
+        "Expected configVersion 2. Run `delt migrate`.",
+      ));
+    }
+    if config.package.is_some() && !workspace.is_solo() {
+      return Err(config_error(
+        &path,
+        "`package` is only supported for a package at the workspace root.",
+      ));
+    }
+    let mut packages = IndexMap::new();
+    let patterns = config
+      .packages
+      .as_ref()
+      .map(|paths| {
+        paths
+          .iter()
+          .map(|pattern| Pattern::new(pattern).map_err(|error| config_error(&path, error)))
+          .collect::<Result<Vec<_>>>()
+      })
+      .transpose()?;
+    for (name, package) in &workspace.packages {
+      let relative = package
+        .dir
+        .strip_prefix(&workspace.root)
+        .expect("workspace package path");
+      let relative = if relative.as_os_str().is_empty() {
+        Path::new(".")
+      } else {
+        relative
+      };
+      if patterns.as_ref().is_some_and(|patterns| {
+        !patterns.iter().any(|pattern| {
+          pattern.matches_path_with(
+            relative,
+            MatchOptions {
+              require_literal_separator: true,
+              ..MatchOptions::new()
+            },
+          )
+        })
+      }) {
+        continue;
       }
+      let package_path = package.dir.join(PACKAGE_CONFIG_PATH);
+      let settings: PackageConfig = if workspace.is_solo() {
+        config.package.clone().unwrap_or_default()
+      } else if package_path.exists() {
+        read_json(&package_path)?
+      } else {
+        PackageConfig::default()
+      };
+      if let Some(tag) = &settings.pre_release {
+        validate_tag(tag).map_err(|error| {
+          config_error(
+            if workspace.is_solo() {
+              &path
+            } else {
+              &package_path
+            },
+            error,
+          )
+        })?;
+      }
+      packages.insert(name.clone(), settings);
     }
-    current = dir.parent();
-  }
-  None
-}
-
-impl DeltConfig {
-  pub fn load(start_dir: &Path) -> Result<(Self, PathBuf)> {
-    let cwd = std::env::current_dir().map_err(DeltError::Io)?;
-    let search_start = if start_dir.is_absolute() {
-      start_dir.to_path_buf()
-    } else {
-      cwd.join(start_dir)
-    };
-
-    // Walk up the directory tree
-    let mut current = Some(search_start.as_path());
-    while let Some(dir) = current {
-      for name in CONFIG_FILE_NAMES {
-        let path = dir.join(name);
-        if path.exists() {
-          let content = std::fs::read_to_string(&path).map_err(DeltError::Io)?;
-          let config: DeltConfig = serde_json::from_str(&content)?;
-          return Ok((config, path));
+    if packages.is_empty() {
+      return Err(config_error(&path, "No managed workspace packages."));
+    }
+    let mut groups = Vec::new();
+    let mut assigned = std::collections::HashSet::new();
+    for (fixed, definitions) in [(true, &config.fixed), (false, &config.linked)] {
+      for (name, patterns) in definitions {
+        if name.trim().is_empty()
+          || groups
+            .iter()
+            .any(|group: &Group| &group.target.name == name)
+        {
+          return Err(config_error(
+            &path,
+            format!("Invalid or duplicate group name {name:?}."),
+          ));
         }
+        let members = resolve_patterns(patterns, packages.keys().map(String::as_str))
+          .map_err(|error| config_error(&path, format!("Group {name}: {error}")))?;
+        if members.is_empty() {
+          return Err(config_error(&path, format!("Group {name} has no members.")));
+        }
+        for member in &members {
+          if !assigned.insert(member.clone()) {
+            return Err(config_error(
+              &path,
+              format!("{member} belongs to more than one group."),
+            ));
+          }
+        }
+        groups.push(Group {
+          target: Target {
+            kind: TargetKind::Group,
+            name: name.clone(),
+          },
+          fixed,
+          members,
+        });
       }
-      current = dir.parent();
     }
-
-    // No config file found — return defaults
-    let config = DeltConfig::default();
-    Ok((config, PathBuf::new()))
+    for name in packages.keys().filter(|name| !assigned.contains(*name)) {
+      groups.push(Group {
+        target: Target {
+          kind: TargetKind::Package,
+          name: name.clone(),
+        },
+        fixed: false,
+        members: vec![name.clone()],
+      });
+    }
+    Ok(Self {
+      workspace,
+      config,
+      groups,
+      packages,
+    })
   }
 
-  /// Find the config dir (the release_dir relative to config file location or cwd).
-  /// If the config file is already inside the release directory, returns the
-  /// config's parent directory directly to avoid double-joining.
-  pub fn release_dir_abs(&self, config_path: &Path) -> PathBuf {
-    let base = config_path.parent().unwrap_or_else(|| Path::new("."));
-    // If the config's parent directory already has the release_dir name, or if
-    // the release_dir is ".", use the parent directly.
-    if self.release_dir == "."
-      || self.release_dir.is_empty()
-      || base.file_name().and_then(|n| n.to_str()) == Some(self.release_dir.as_str())
-    {
-      base.to_path_buf()
+  pub fn root(&self) -> &Path {
+    &self.workspace.root
+  }
+
+  pub fn package_dir(&self, name: &str) -> &Path {
+    &self.workspace.packages[name].dir
+  }
+
+  pub fn current_package(&self, cwd: &Path) -> Option<&str> {
+    self
+      .packages
+      .keys()
+      .filter(|name| cwd.starts_with(self.package_dir(name)))
+      .max_by_key(|name| self.package_dir(name).components().count())
+      .map(String::as_str)
+  }
+
+  pub fn settings_path(&self, name: &str) -> PathBuf {
+    if self.workspace.is_solo() {
+      self.root().join(CONFIG_PATH)
     } else {
-      base.join(&self.release_dir)
+      self.package_dir(name).join(PACKAGE_CONFIG_PATH)
     }
   }
+}
 
-  /// Write config to a file.
-  pub fn write_to(path: &Path, config: &Self, force: bool) -> Result<()> {
-    if path.exists() && !force {
-      return Err(DeltError::Config(format!(
-        "Config file already exists at {}; use --force to overwrite",
-        path.display()
-      )));
+pub fn resolve_patterns<'a>(
+  patterns: &[String],
+  names: impl Iterator<Item = &'a str>,
+) -> Result<Vec<String>> {
+  let names: Vec<_> = names.collect();
+  let mut included = Vec::new();
+  let mut excluded = Vec::new();
+  for pattern in patterns {
+    let (pattern, destination) = match pattern.strip_prefix('!') {
+      Some(pattern) => (pattern, &mut excluded),
+      None => (pattern.as_str(), &mut included),
+    };
+    let glob = Pattern::new(pattern).map_err(|error| DeltError::Config(error.to_string()))?;
+    let matches: Vec<_> = names
+      .iter()
+      .copied()
+      .filter(|name| glob.matches(name))
+      .collect();
+    if matches.is_empty() && !pattern.contains(['*', '?', '[']) {
+      return Err(DeltError::Config(format!("Unknown package {pattern:?}.")));
     }
-    if let Some(parent) = path.parent() {
-      std::fs::create_dir_all(parent).map_err(DeltError::Io)?;
-    }
-    let content = serde_json::to_string_pretty(config)?;
-    std::fs::write(path, content).map_err(DeltError::Io)?;
-    Ok(())
+    destination.extend(matches);
   }
+  Ok(
+    names
+      .into_iter()
+      .filter(|name| included.contains(name) && !excluded.contains(name))
+      .map(str::to_owned)
+      .collect(),
+  )
 }
 
 #[cfg(test)]
 mod tests {
-  use super::*;
-  use tempfile::TempDir;
+  use super::validate_tag;
 
   #[test]
-  fn test_default_config() {
-    let config = DeltConfig::default();
-    assert_eq!(config.release_dir, ".delt");
-    assert!(config.changelog);
-    assert_eq!(config.base_branch, "main");
-    assert_eq!(config.access, Access::Public);
-  }
-
-  #[test]
-  fn test_load_no_config_returns_defaults() {
-    let tmp = TempDir::new().unwrap();
-    let (config, path) = DeltConfig::load(tmp.path()).unwrap();
-    assert_eq!(config.release_dir, ".delt");
-    assert!(path.as_os_str().is_empty());
-  }
-
-  #[test]
-  fn test_write_and_load_config() {
-    let tmp = TempDir::new().unwrap();
-    let config_path = tmp.path().join("delt.json");
-    let config = DeltConfig {
-      release_dir: ".myrelease".to_string(),
-      ..Default::default()
-    };
-    DeltConfig::write_to(&config_path, &config, false).unwrap();
-
-    let (loaded, _) = DeltConfig::load(tmp.path()).unwrap();
-    assert_eq!(loaded.release_dir, ".myrelease");
-  }
-
-  #[test]
-  fn test_changelog_mode_default_monorepo() {
-    let config = DeltConfig::default();
-    let mode = config.changelog_mode(false);
-    assert!(mode.per_package);
-    assert!(!mode.global);
-  }
-
-  #[test]
-  fn test_changelog_mode_solo_always_global() {
-    let config = DeltConfig::default();
-    let mode = config.changelog_mode(true);
-    // Solo repo: always produces a global changelog regardless of flags
-    assert!(!mode.per_package);
-    assert!(mode.global);
-  }
-
-  #[test]
-  fn test_changelog_mode_solo_both_flags_false_still_generates() {
-    // The specific bug scenario: init wizard sets both flags false in solo mode,
-    // but changelogs are enabled. Should still produce a global changelog.
-    let config = DeltConfig {
-      generate_packages_changelog: false,
-      generate_global_changelog: false,
-      changelog: true,
-      ..Default::default()
-    };
-    let mode = config.changelog_mode(true);
-    assert!(!mode.per_package);
-    assert!(mode.global);
-  }
-
-  #[test]
-  fn test_changelog_mode_solo_legacy_false_disables() {
-    // Solo repo with legacy changelog: false — no changelog at all.
-    let config = DeltConfig {
-      changelog: false,
-      ..Default::default()
-    };
-    let mode = config.changelog_mode(true);
-    assert!(!mode.per_package);
-    assert!(!mode.global);
-  }
-
-  #[test]
-  fn test_changelog_mode_explicit_both() {
-    let config = DeltConfig {
-      generate_packages_changelog: true,
-      generate_global_changelog: true,
-      ..Default::default()
-    };
-    let mode = config.changelog_mode(false);
-    assert!(mode.per_package);
-    assert!(mode.global);
-  }
-
-  #[test]
-  fn test_changelog_mode_legacy_false_disables_all() {
-    let config = DeltConfig {
-      changelog: false,
-      ..Default::default()
-    };
-    let mode = config.changelog_mode(false);
-    assert!(!mode.per_package);
-    assert!(!mode.global);
-  }
-
-  #[test]
-  fn test_changelog_mode_both_false() {
-    let config = DeltConfig {
-      generate_packages_changelog: false,
-      generate_global_changelog: false,
-      changelog: true,
-      ..Default::default()
-    };
-    let mode = config.changelog_mode(false);
-    assert!(!mode.per_package);
-    assert!(!mode.global);
-  }
-
-  #[test]
-  fn test_changelog_mode_solo_global_only() {
-    let config = DeltConfig {
-      generate_packages_changelog: false,
-      generate_global_changelog: true,
-      ..Default::default()
-    };
-    let mode = config.changelog_mode(true);
-    assert!(!mode.per_package);
-    assert!(mode.global);
+  fn rejects_tags_npm_reads_as_ranges() {
+    assert!(validate_tag("beta").is_ok());
+    assert!(validate_tag("v1beta").is_ok());
+    assert!(validate_tag("v8-canary").is_ok());
+    assert!(validate_tag("v1").is_err());
+    assert!(validate_tag("V2").is_err());
+    assert!(validate_tag("v1.2.3").is_err());
   }
 }

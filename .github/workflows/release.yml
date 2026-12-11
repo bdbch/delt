@@ -5,19 +5,33 @@ on:
     branches:
       - main
   workflow_dispatch:
+  pull_request_target:
+    branches:
+      - main
 
 permissions:
   contents: write
   pull-requests: write
-
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  statuses: write
 
 jobs:
-  release:
-    if: github.ref_name == 'main'
+  check-regular-pr:
+    if: github.event_name == 'pull_request_target'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+
+  release:
+    if: github.event_name != 'pull_request_target' && github.ref_name == 'main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: delt-release-main
+      cancel-in-progress: false
     env:
       CI: true
     steps:
@@ -53,38 +67,27 @@ jobs:
       - name: Install Node dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Create version pull request or publish
+      - name: Reconcile release pull requests and publish merged releases
         uses: ./
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           branch: delt-release
           check: cargo run --release --bin delt -- check --json
           version: cargo run --release --bin delt -- bump
-          publish: |
-            set -euo pipefail
-            pnpm --dir packages/delt exec napi build --target x86_64-unknown-linux-gnu --release -x
-            pnpm --dir packages/delt exec napi build --target x86_64-pc-windows-msvc --release -x
-            pnpm --dir packages/delt exec napi build --target x86_64-apple-darwin --release -x
-            pnpm --dir packages/delt exec napi build --target aarch64-apple-darwin --release -x
-            cd packages/delt
-            pnpm exec napi create-npm-dirs
-            cp ../../target/x86_64-unknown-linux-gnu/release/libdelt.so npm/linux-x64-gnu/delt-native.linux-x64-gnu.node
-            cp ../../target/x86_64-apple-darwin/release/libdelt.dylib npm/darwin-x64/delt-native.darwin-x64.node
-            cp ../../target/aarch64-apple-darwin/release/libdelt.dylib npm/darwin-arm64/delt-native.darwin-arm64.node
-            cp ../../target/x86_64-pc-windows-msvc/release/delt.dll npm/win32-x64-msvc/delt-native.win32-x64-msvc.node
+          release: cargo run --release --bin delt -- release
+          lockfile: |
+            pnpm install --lockfile-only --ignore-scripts
+          pre-publish: |
+            set -eu
+            pnpm --dir packages/delt exec napi build --target x86_64-unknown-linux-gnu --release -x --output-dir ../../target/napi
+            pnpm --dir packages/delt exec napi build --target x86_64-pc-windows-msvc --release -x --output-dir ../../target/napi
+            pnpm --dir packages/delt exec napi build --target x86_64-apple-darwin --release -x --output-dir ../../target/napi
+            pnpm --dir packages/delt exec napi build --target aarch64-apple-darwin --release -x --output-dir ../../target/napi
+            cp target/x86_64-unknown-linux-gnu/release/libdelt.so packages/delt/delt-native.linux-x64-gnu.node
+            cp target/aarch64-apple-darwin/release/libdelt.dylib packages/delt/delt-native.darwin-arm64.node
+            cp target/x86_64-apple-darwin/release/libdelt.dylib packages/delt/delt-native.darwin-x64.node
+            cp target/x86_64-pc-windows-msvc/release/delt.dll packages/delt/delt-native.win32-x64-msvc.node
 
-            VERSION="$(node -p "require('./package.json').version")"
-            DIST_TAG="$(node -p "const version = require('./package.json').version; const pre = version.split('-')[1]; pre ? pre.split('.')[0] : 'latest'")"
-            export npm_config_tag="${DIST_TAG}"
-            RELEASE_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v${VERSION}" --jq .id 2>/dev/null || true)"
-            if [ -n "${RELEASE_ID}" ]; then
-              pnpm exec napi prepublish -t npm --gh-release-id "${RELEASE_ID}"
-            else
-              pnpm exec napi prepublish -t npm
-            fi
-
-            cd ../..
-            cargo run --release --bin delt -- release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_CONFIG_IGNORE_SCRIPTS: true

@@ -1,171 +1,35 @@
 ---
-title: Getting Started
-description: Install from npm and run your first release with delt
+title: Getting started
+description: Install Delt and prepare your first package release.
 ---
 
-**delt** is a Rust-powered release management CLI for JavaScript/TypeScript monorepos. It handles version bumps, changelogs, internal dependency updates, pre-release versions, and npm publishing.
+Delt versions and publishes JavaScript and TypeScript packages. Each package or named group gets its own release plan.
 
-## Install from npm
-
-Install delt as a dev dependency in your project:
+## Install and initialize
 
 ```bash
-npm install @bdbchgg/delt --save-dev
+npm install --save-dev @bdbchgg/delt
+npx delt init
 ```
 
-Or with pnpm:
+Initialization writes `.delt/config.json` at the workspace root. In an existing Delt v1 project, run `npx delt migrate --dry-run` to preview the conversion and `npx delt migrate` to apply it.
+
+## Prepare a release
 
 ```bash
-pnpm add @bdbchgg/delt --save-dev
+npx delt new -p @acme/core:patch --summary "Fix preview rendering"
+npx delt status
+npx delt bump --package @acme/core --dry-run
+npx delt bump --package @acme/core
 ```
 
-Or with yarn:
-
-```bash
-yarn add @bdbchgg/delt --dev
-```
-
-## Add to package.json
-
-Add delt commands to your `package.json` scripts for convenience:
-
-```json
-{
-  "scripts": {
-    "delt": "delt",
-    "changeset": "delt new",
-    "bump": "delt bump",
-    "release": "delt release"
-  }
-}
-```
-
-Now you can run `npm run delt` (or `pnpm delt`) instead of `npx delt`.
-
-Once installed, verify it works:
-
-```bash
-npx delt --help
-```
-
-## Initialize
-
-```bash
-delt init
-```
-
-This starts an interactive wizard that sets up your project step by step:
-
-1. **Release directory** — where release files are stored (default: `.delt`)
-2. **Changelog preferences** — per-package, global, or none
-3. **Base branch** — usually `main`
-4. **Internal dependency strategy** — when to update cross-package versions
-5. **npm access** — `public` or `restricted`
-6. **Cargo.toml sync** — whether to bump Rust crate versions alongside npm packages
-7. **Linked groups** — packages that share the same bump type
-8. **Fixed groups** — packages that always share the same version
-
-The wizard creates `.delt/config.json` with your settings.
-
-You can also skip the wizard:
-
-```bash
-delt init --non-interactive
-```
-
-## Create a release file
-
-```bash
-# Interactive — select packages, choose bump type, write summary
-delt new
-
-# Non-interactive
-delt new --package @scope/core:patch --summary "Fix transaction mapping bug"
-
-# Multiple packages
-delt new \
-  --package @scope/core:patch \
-  --package @scope/react:minor \
-  --summary "Improve editor behavior"
-```
-
-This creates a markdown release file in `.delt/` with a descriptive name like `a3f2-calm-fox.md`.
-
-## Preview and bump
-
-```bash
-# See pending release files and calculated bumps
-delt status
-
-# Preview what would happen
-delt bump --dry-run
-
-# Apply version bumps, update deps, generate changelogs
-delt bump
-```
-
-The `bump` command:
-
-1. Reads and validates all pending release files
-2. Merges bump types (major > minor > patch)
-3. Resolves fixed and linked group constraints
-4. Applies pre-release tags if configured
-5. Updates all `package.json` versions
-6. Updates internal dependency ranges
-7. Generates changelogs
-8. Saves a release plan for the next step
-
-If anything fails, nothing is written.
+The changeset lives under the package's `.delt/changesets/` directory. When Delt prepares the release, it writes the new version, changelog, and manifest and consumes the changeset. Use `--group <name>` for a package in a [fixed or linked group](/docs/configuration).
 
 ## Publish
 
 ```bash
-# Publish all bumped packages to npm
-delt release
-
-# Preview without publishing
-delt release --dry-run
-
-# Publish with a custom dist-tag
-delt release --tag next
+npx delt release --dry-run
+npx delt release
 ```
 
-delt handles the details:
-
-- Skips private packages
-- Checks if a version already exists on the registry before publishing
-- Reads `publishConfig.access` and `publishConfig.registry` from each package's `package.json`
-- Uses the right dist-tag (pre-release tag, `--tag` override, or `latest`)
-
-## Full workflow example
-
-```bash
-# Install
-npm install @bdbchgg/delt --save-dev
-
-# Initialize
-delt init
-
-# Record changes
-delt new --package @scope/core:patch --summary "Fix transaction mapping bug"
-
-# Preview
-delt status
-delt bump --dry-run
-
-# Apply
-delt bump
-
-# Publish
-delt release
-```
-
-## Requirements
-
-- Node.js 18+ project with `package.json`
-- npm, pnpm, or yarn for publishing
-- A Git repository (for changelog integration)
-
-## GitHub Action
-
-For automated version pull requests and publishing, see the [Delt GitHub Action guide](/docs/action).
+If several releases are prepared, pass `--manifest <path>` to select one. The [GitHub Action](/docs/action) can prepare pull requests and publish the approved manifests after merge.

@@ -34,7 +34,7 @@
 
 ### Major Changes
 
-- First public release of delt — a Rust-powered release CLI for JS/TS monorepos.
+- First public release of delt, a Rust-powered release CLI for JS/TS monorepos.
 
   I'm incredibly happy to release this. delt has been a joy to build and I'm already using it for my own monorepos. It's fast, configurable, bendable and just works!
 

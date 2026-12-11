@@ -1,311 +1,48 @@
 ---
-title: Command Reference
-description: Complete reference for all delt commands and their options
+title: CLI usage
+description: Create changesets, prepare a package or group release, and publish its manifest.
 ---
 
-## `delt init`
+## Set up the workspace
 
-Initialize delt configuration in your project.
+Run `delt init` from the workspace root or a package directory. The command writes `.delt/config.json` at the root. Use `--non-interactive` to accept the defaults.
+
+For a Delt v1 project, run `delt migrate --dry-run` to preview the files that will change, then run `delt migrate`. Publish or discard any prepared v1 release before migrating.
+
+Update CI scripts that branch on the exit code of `delt check`. In v1, exit code 1 meant a release was ready. In v2, `delt check` exits with 0 on success and 1 only on errors. Read the state from JSON instead:
 
 ```bash
-delt init [OPTIONS]
+delt check --json   # "manifests" lists prepared releases with their "path"
+delt check --json --manifest .delt/releases/<id>.json   # "blockers" is empty when it can publish
 ```
 
-**Options:**
-
-| Option                | Description                                  |
-| --------------------- | -------------------------------------------- |
-| `--force`             | Overwrite existing config                    |
-| `--release-dir <DIR>` | Custom release directory (default: `.delt`) |
-| `--non-interactive`   | Skip the config wizard and use defaults      |
-
-**Interactive mode** (default): walks you through all config options step by step via a terminal wizard:
-
-1. Release directory
-2. Changelog preferences (per-package, global, or none)
-3. Base branch
-4. Internal dependency update strategy
-5. Default npm access
-6. Cargo.toml sync (toggle on/off)
-7. Linked package groups (monorepo only)
-8. Fixed package groups (monorepo only)
-
-**Non-interactive mode** creates config with defaults.
-
----
-
-## `delt new`
-
-Create a new release file describing version bumps for one or more packages.
+## Create changesets
 
 ```bash
-delt new [OPTIONS]
+delt new
+delt new patch
+delt new -p @acme/core:minor -p @acme/ui:patch --summary "Add preview support"
 ```
 
-**Interactive mode** (no flags): select packages from your workspace, choose one bump type for all, enter summary + optional details.
+`delt new` uses the current package when run inside a package directory. At a workspace root, select the packages or pass `--package` (`-p`). Use `--summary` and optional `--details` to provide the changelog text in a script. Delt writes one Markdown file per package under that package's `.delt/changesets/` directory.
 
-**Non-interactive mode:**
-
-```bash
-delt new --package @scope/core:patch --summary "Fix bug"
-delt new \
-  --package @scope/core:patch \
-  --package @scope/react:minor \
-  --summary "Improve editor behavior"
-```
-
-**Options:**
-
-| Option                       | Description                      |
-| ---------------------------- | -------------------------------- |
-| `-p`, `--package <PKG:TYPE>` | Package + bump type (repeatable) |
-| `--summary <TEXT>`           | Summary of the change            |
-| `--details <TEXT>`           | Optional body text               |
-
-**Generated file:**
-
-```markdown
----
-'@scope/core': patch
-'@scope/react': minor
----
-
-Improve editor behavior.
-```
-
-Files use random descriptive names like `a3f2-calm-fox.md`.
-
-**Release file format rules:**
-
-- Frontmatter is required (delimited by `---`)
-- Bump types: `patch`, `minor`, `major`
-- Body must not be empty
-- Unknown packages produce a clear error
-
----
-
-## `delt status`
-
-Show pending release files and their calculated version bumps.
+## Prepare one release
 
 ```bash
 delt status
+delt bump --group core --dry-run
+delt bump --package @acme/ui
 ```
 
-Displays:
+Use `--group` for packages in a fixed or linked group. With several pending targets, `delt bump` prompts in an interactive terminal. A dry run prints the plan without writing files.
 
-- All pending `.md` files in the release directory
-- Parsed bump types per package
-- Calculated version bumps (same logic as `bump --dry-run`)
+A prepared release updates the selected target, consumes its changesets, and writes a manifest under `.delt/releases/`. Changesets for other targets remain pending. `delt check --json` lists targets, blockers, and prepared manifests for automation.
 
----
-
-## `delt bump`
-
-Consume all pending release files and apply version bumps.
+## Publish a prepared release
 
 ```bash
-delt bump [--dry-run] [--archive]
+delt release --manifest .delt/releases/<id>.json --dry-run
+delt release --manifest .delt/releases/<id>.json
 ```
 
-**Options:**
-
-| Option      | Description                                                          |
-| ----------- | -------------------------------------------------------------------- |
-| `--dry-run` | Preview changes without writing anything                             |
-| `--archive` | Move consumed release files to `.delt/archive/` instead of deleting |
-
-**Process:**
-
-1. Read and validate all pending release files
-2. Merge bump types (major > minor > patch)
-3. Resolve pre-release tags and counters
-4. Apply fixed and linked group constraints
-5. Compute new versions
-6. Update `package.json` versions
-7. Update internal dependency ranges in dependent packages
-8. Generate or update `CHANGELOG.md` files
-9. Save release plan for `delt release`
-10. Consume release files (delete or archive)
-
-**Safety**: read everything → validate → compute plan → write files. If anything fails, nothing is written.
-
----
-
-## `delt check`
-
-CI-friendly status check. Designed for release pipelines.
-
-```bash
-delt check [--json]
-```
-
-**Exit codes:**
-
-| Exit code | Status             | Meaning                             |
-| --------- | ------------------ | ----------------------------------- |
-| 0         | `PendingReleases`  | Release files exist — run `bump`    |
-| 1         | `ReadyToRelease`   | Release plan exists — run `release` |
-| 0         | `NothingToRelease` | Nothing pending, nothing to do      |
-
-Use `--json` for automation. It prints one of `pending_releases`, `ready_to_release`, or `nothing_to_release`.
-
-**Example CI workflow:**
-
-```yaml
-# After merging a PR with release files:
-delt check     # exits 0
-delt bump      # applies bumps, creates releaseplan.txt
-git commit -am "chore: bump versions"
-git push
-
-# Then trigger publish step:
-delt check     # exits 1 (ReadyToRelease)
-delt release   # publishes to npm
-```
-
----
-
-## `delt release`
-
-Publish bumped packages to npm.
-
-```bash
-delt release [--dry-run] [--tag <TAG>]
-```
-
-**Options:**
-
-| Option      | Description                            |
-| ----------- | -------------------------------------- |
-| `--dry-run` | Preview without publishing             |
-| `--tag`     | Override npm dist-tag for all packages |
-
-Reads `.delt/releaseplan.txt` — a plain text list of package names, one per line, alphabetically sorted. This file is created by `delt bump`.
-
-**Behavior:**
-
-| Condition                           | Action                                              |
-| ----------------------------------- | --------------------------------------------------- |
-| Private package (`"private": true`) | Skipped                                             |
-| Version mismatch                    | Error — `package.json` version must match expected  |
-| Already published                   | Skipped (checks `npm view <pkg>@<version> version`) |
-| No dist-tag override                | Uses pre-release tag from version, or `"latest"`    |
-| Pre-release version                 | Auto-tagged with pre-release tag                    |
-| Custom registry                     | Reads `publishConfig.registry` from `package.json`  |
-| Access level                        | Reads `publishConfig.access` → falls back to config |
-
-After successful publishing, `releaseplan.txt` is removed.
-
-```bash
-delt release --dry-run        # preview
-delt release                   # publish everything
-delt release --tag next        # override dist-tag for all packages
-```
-
----
-
-## `delt pre`
-
-Manage pre-release mode for packages.
-
-```bash
-delt pre [SUBCOMMAND]
-```
-
-**Interactive mode** (no subcommand): select packages from a list, then enter a tag name (defaults to `beta`).
-
-### `delt pre enter`
-
-Enter pre-release mode for one or more packages.
-
-```bash
-delt pre enter <TAG> --package <PATTERN> [OPTIONS]
-```
-
-| Flag               | Description                                                               |
-| ------------------ | ------------------------------------------------------------------------- |
-| `--package` / `-p` | Package name or glob pattern (repeatable)                                 |
-| `--force`          | Force migration when package is already in pre-mode under a different tag |
-
-```bash
-# Enter beta for a single package
-delt pre enter beta --package @scope/pkg-c
-
-# Enter beta for multiple packages
-delt pre enter beta --package @scope/pkg-c --package @scope/pkg-d
-
-# Enter beta using a glob pattern
-delt pre enter beta --package "@scope/pre-*"
-
-# Migrate from one tag to another
-delt pre enter rc --package @scope/pkg-c --force
-```
-
-### `delt pre exit`
-
-Exit pre-release mode for one or more packages.
-
-```bash
-delt pre exit --package <PATTERN>
-```
-
-```bash
-delt pre exit --package @scope/pkg-c
-delt pre exit --package "@scope/pre-*"
-```
-
-### `delt pre status`
-
-Show the current pre-release state for all packages.
-
-```bash
-delt pre status
-```
-
-**Package name resolution** works across all `pre` subcommands:
-
-| Input               | Matches                                   |
-| ------------------- | ----------------------------------------- |
-| `@scope/pkg-c`      | Exact name                                |
-| `pkg-c`             | Suffix match — resolves to `@scope/pkg-c` |
-| `"@scope/pre-*"`    | Glob pattern                              |
-| `"!@scope/special"` | Negation (in config only)                 |
-
----
-
-## Version bump rules
-
-| Current | Bump  | Result  |
-| ------- | ----- | ------- |
-| `1.2.3` | patch | `1.2.4` |
-| `1.2.3` | minor | `1.3.0` |
-| `1.2.3` | major | `2.0.0` |
-| `0.2.3` | major | `1.0.0` |
-| `0.2.3` | minor | `0.3.0` |
-| `0.2.3` | patch | `0.2.4` |
-
-Multiple bumps for the same package: **major > minor > patch**. If a package receives both a `patch` and a `major` bump, the `major` wins.
-
-## Internal dependency updates
-
-delt updates dependency ranges in `dependencies`, `devDependencies`, `peerDependencies`, and `optionalDependencies`:
-
-| Original           | Updated            |
-| ------------------ | ------------------ |
-| `^1.2.3`           | `^1.2.4`           |
-| `~1.2.3`           | `~1.2.4`           |
-| `1.2.3`            | `1.2.4`            |
-| `workspace:*`      | `workspace:*`      |
-| `workspace:^`      | `workspace:^`      |
-| `workspace:~`      | `workspace:~`      |
-| `workspace:^1.2.3` | `workspace:^1.2.4` |
-
-delt uses range intelligence to avoid false matches — it will not match `^1.2.3` inside `^1.2.30` when updating to `1.2.4`.
-
-## Exit codes
-
-| Code | Meaning                                   |
-| ---- | ----------------------------------------- |
-| 0    | Success                                   |
-| 1    | Error or `ReadyToRelease` (check command) |
+If exactly one prepared manifest matches the checkout, `delt release` can select it automatically. After a partial publish, run the same command with the same manifest. Delt skips exact versions already available in npm.

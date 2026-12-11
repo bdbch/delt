@@ -78,4 +78,6 @@ jobs:
         run: cargo build --release --bin delt
 
       - name: Test
-        run: cargo test --workspace
+        run: |
+          cargo test --workspace
+          DELT_TEST_CLI="$PWD/target/release/delt" node --test action/release.test.js
