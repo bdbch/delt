@@ -99,6 +99,12 @@ fn alias(spec: &str) -> (&str, Option<&str>) {
   (spec, None)
 }
 
+/// Package name of an npm alias target such as `external`, `external@^1` or `@scope/pkg@1`.
+fn alias_target(target: &str) -> &str {
+  let version_at = target.char_indices().skip(1).find(|(_, c)| *c == '@').map(|(i, _)| i);
+  version_at.map_or(target, |index| &target[..index])
+}
+
 pub fn dependency_name(
   project: &Project,
   package: &str,
@@ -132,12 +138,18 @@ pub fn dependency_name(
         ))
       });
   }
-  let (prefix, alias_range) = alias(spec);
-  let name = if alias_range.is_some() {
-    prefix
-      .trim_end_matches('@')
-      .trim_start_matches("workspace:")
-      .trim_start_matches("npm:")
+  let name = if let Some(target) = spec.strip_prefix("npm:") {
+    alias_target(target)
+  } else if spec.starts_with("workspace:") {
+    let (prefix, alias_range) = alias(spec);
+    if alias_range.is_some() {
+      prefix.trim_end_matches('@').trim_start_matches("workspace:")
+    } else {
+      key
+    }
+  } else if spec.contains(':') || spec.contains('/') {
+    // file:, link:, git, tarball URLs and GitHub shorthands do not resolve to a workspace package.
+    return Ok(None);
   } else {
     key
   };
@@ -166,9 +178,26 @@ pub fn published_range(spec: &str, version: &Version) -> String {
   }
 }
 
+/// npm accepts a `v` before version numbers, as in `v1.2.3` or `>=v1.0.0`.
+fn strip_version_prefix(range: &str) -> String {
+  range
+    .split(' ')
+    .map(|token| {
+      let operator = token.len() - token.trim_start_matches(['<', '>', '=', '^', '~']).len();
+      let (operator_text, rest) = token.split_at(operator);
+      match rest.strip_prefix(['v', 'V']) {
+        Some(version) if version.starts_with(|c: char| c.is_ascii_digit()) => format!("{operator_text}{version}"),
+        _ => token.to_owned(),
+      }
+    })
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
 pub fn matches_version(range: &str, version: &Version) -> bool {
   range.split("||").any(|range| {
-    let range = range.trim();
+    let range = strip_version_prefix(range.trim());
+    let range = range.as_str();
     if let Ok(exact) = Version::parse(range) {
       return exact == *version;
     }
@@ -196,4 +225,25 @@ pub fn matches_version(range: &str, version: &Version) -> bool {
     };
     VersionReq::parse(&normalized).is_ok_and(|requirement| requirement.matches(version))
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn reads_alias_targets_with_and_without_versions() {
+    assert_eq!(alias_target("external"), "external");
+    assert_eq!(alias_target("external@^1"), "external");
+    assert_eq!(alias_target("@scope/pkg"), "@scope/pkg");
+    assert_eq!(alias_target("@scope/pkg@1.0.0"), "@scope/pkg");
+  }
+
+  #[test]
+  fn accepts_npm_v_prefixes() {
+    let version = Version::parse("1.2.3").unwrap();
+    assert!(matches_version("v1.2.3", &version));
+    assert!(matches_version(">=v1.0.0 <v2.0.0", &version));
+    assert!(!matches_version("v1.2.4", &version));
+  }
 }

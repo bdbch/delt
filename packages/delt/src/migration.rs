@@ -166,11 +166,17 @@ pub fn migrate(cwd: &Path, dry_run: bool) -> Result<()> {
     }
   }
   let project = Project::from_config(workspace, config)?;
+  // Existing package configs survive migration, so compare the tags the planner will see.
+  let effective_tag = |name: &String| {
+    tags
+      .get(name)
+      .or_else(|| project.packages.get(name).and_then(|settings| settings.pre_release.as_ref()))
+  };
   for group in project.groups.iter().filter(|group| group.fixed) {
     if group
       .members
       .iter()
-      .any(|name| tags.get(name) != tags.get(&group.members[0]))
+      .any(|name| effective_tag(name) != effective_tag(&group.members[0]))
     {
       return Err(config_error(
         &path,

@@ -8,17 +8,30 @@ use tempfile::NamedTempFile;
 
 /// Serialize local mutations across processes without adding a workspace file.
 pub fn lock(root: &Path) -> Result<File> {
-  let mut key = DefaultHasher::new();
-  root.canonicalize()?.hash(&mut key);
-  let path = std::env::temp_dir().join(format!("delt-workspace-{:016x}.lock", key.finish()));
   let file = OpenOptions::new()
     .create(true)
     .truncate(false)
     .read(true)
     .write(true)
-    .open(path)?;
+    .open(lock_path(root)?)?;
   file.lock()?;
   Ok(file)
+}
+
+/// Git metadata gives every process the same path for a checkout, unlike `TMPDIR`.
+fn lock_path(root: &Path) -> Result<PathBuf> {
+  let output = std::process::Command::new("git")
+    .args(["rev-parse", "--path-format=absolute", "--git-path", "delt.lock"])
+    .current_dir(root)
+    .output();
+  if let Ok(output) = output
+    && output.status.success()
+  {
+    return Ok(PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()));
+  }
+  let mut key = DefaultHasher::new();
+  root.canonicalize()?.hash(&mut key);
+  Ok(std::env::temp_dir().join(format!("delt-workspace-{:016x}.lock", key.finish())))
 }
 
 pub fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {

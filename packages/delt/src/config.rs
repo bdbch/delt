@@ -142,6 +142,9 @@ pub fn validate_tag(tag: &str) -> Result<()> {
       .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
     || tag == "latest"
     || semver::VersionReq::parse(tag).is_ok()
+    || tag
+      .strip_prefix(['v', 'V'])
+      .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
   {
     return Err(DeltError::Version(format!(
       "Invalid pre-release tag {tag:?}"
@@ -381,4 +384,16 @@ pub fn resolve_patterns<'a>(
       .map(str::to_owned)
       .collect(),
   )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::validate_tag;
+
+  #[test]
+  fn rejects_tags_npm_reads_as_ranges() {
+    assert!(validate_tag("beta").is_ok());
+    assert!(validate_tag("v1").is_err());
+    assert!(validate_tag("V2").is_err());
+  }
 }

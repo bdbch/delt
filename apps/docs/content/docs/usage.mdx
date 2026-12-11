@@ -9,6 +9,13 @@ Run `delt init` from the workspace root or a package directory. The command writ
 
 For a Delt v1 project, run `delt migrate --dry-run` to preview the files that will change, then run `delt migrate`. Publish or discard any prepared v1 release before migrating.
 
+Update CI scripts that branch on the exit code of `delt check`. In v1, exit code 1 meant a release was ready. In v2, `delt check` exits with 0 on success and 1 only on errors. Read the state from JSON instead:
+
+```bash
+delt check --json   # "manifests" lists prepared releases with their "path"
+delt check --json --manifest .delt/releases/<id>.json   # "blockers" is empty when it can publish
+```
+
 ## Create changesets
 
 ```bash
