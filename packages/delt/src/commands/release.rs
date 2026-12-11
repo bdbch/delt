@@ -3,7 +3,7 @@ use crate::config::{Project, Target, TargetKind};
 use crate::error::{DeltError, Result};
 use crate::registry::Registry;
 use crate::release::{Manifest, publish};
-use crate::transaction::lock;
+use crate::transaction::{Transaction, lock};
 use crate::workspace::find_workspace_root;
 use inquire::Select;
 use serde_json::json;
@@ -67,6 +67,9 @@ pub fn bump(
     .transpose()?;
   let project = Project::load(cwd)?;
   let history = Manifest::history(project.root())?;
+  if !dry_run {
+    finish_interrupted(&history, &project)?;
+  }
   let plans = plan(&project, &history, &mut Registry::default())?;
   if let Some(name) = &package
     && let Some(group) = project
@@ -153,6 +156,22 @@ pub fn release(cwd: &Path, path: Option<&Path>, dry_run: bool) -> Result<()> {
     }
   };
   publish(&project, &manifest, dry_run)
+}
+
+/// Remove changesets that an interrupted `delt bump` installed a manifest for but did not delete.
+fn finish_interrupted(history: &[Manifest], project: &Project) -> Result<()> {
+  let mut transaction = Transaction::default();
+  for path in history
+    .iter()
+    .flat_map(|manifest| manifest.leftover_changesets(project))
+  {
+    println!(
+      "Removing {} from an interrupted prepare.",
+      relative_path(project, &path).display()
+    );
+    transaction.remove(path);
+  }
+  transaction.commit()
 }
 
 fn resolve_manifest(cwd: &Path, project: &Project, path: &Path) -> PathBuf {

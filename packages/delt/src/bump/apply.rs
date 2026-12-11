@@ -3,7 +3,7 @@ use crate::changelog::{
   ChangelogEntry, generate_changelog_section, generate_global_changelog_section,
   group_changes_by_type, prepend_section,
 };
-use crate::changeset::BumpType;
+use crate::changeset::{BumpType, discover};
 use crate::config::{Project, json_bytes};
 use crate::error::{DeltError, Result};
 use crate::release::Manifest;
@@ -126,11 +126,15 @@ pub fn apply(project: &Project, plan: &Plan) -> Result<PathBuf> {
   }
   transaction.write(path.clone(), json_bytes(&manifest)?);
   for package in &plan.packages {
+    let current = discover(project.package_dir(&package.name))?;
     for changeset in &package.changesets {
       let path = project.root().join(&changeset.path);
-      if read_optional(&path)?.is_none() {
+      // An editor may change a changeset while planning waits for npm.
+      if !current.iter().any(|found| {
+        found.path == path && found.bump == changeset.bump && found.body == changeset.body
+      }) {
         return Err(DeltError::Bump(format!(
-          "{} disappeared while preparing the release.",
+          "{} changed while preparing the release. Run the command again.",
           path.display()
         )));
       }

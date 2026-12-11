@@ -21,13 +21,20 @@ pub fn lock(root: &Path) -> Result<File> {
 /// Git metadata gives every process the same path for a checkout, unlike `TMPDIR`.
 fn lock_path(root: &Path) -> Result<PathBuf> {
   let output = std::process::Command::new("git")
-    .args(["rev-parse", "--path-format=absolute", "--git-path", "delt.lock"])
+    .args([
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-path",
+      "delt.lock",
+    ])
     .current_dir(root)
     .output();
   if let Ok(output) = output
     && output.status.success()
   {
-    return Ok(PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()));
+    return Ok(PathBuf::from(
+      String::from_utf8_lossy(&output.stdout).trim(),
+    ));
   }
   let mut key = DefaultHasher::new();
   root.canonicalize()?.hash(&mut key);

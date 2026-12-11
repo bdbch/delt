@@ -101,7 +101,11 @@ fn alias(spec: &str) -> (&str, Option<&str>) {
 
 /// Package name of an npm alias target such as `external`, `external@^1` or `@scope/pkg@1`.
 fn alias_target(target: &str) -> &str {
-  let version_at = target.char_indices().skip(1).find(|(_, c)| *c == '@').map(|(i, _)| i);
+  let version_at = target
+    .char_indices()
+    .skip(1)
+    .find(|(_, c)| *c == '@')
+    .map(|(i, _)| i);
   version_at.map_or(target, |index| &target[..index])
 }
 
@@ -143,7 +147,9 @@ pub fn dependency_name(
   } else if spec.starts_with("workspace:") {
     let (prefix, alias_range) = alias(spec);
     if alias_range.is_some() {
-      prefix.trim_end_matches('@').trim_start_matches("workspace:")
+      prefix
+        .trim_end_matches('@')
+        .trim_start_matches("workspace:")
     } else {
       key
     }
@@ -186,7 +192,9 @@ fn strip_version_prefix(range: &str) -> String {
       let operator = token.len() - token.trim_start_matches(['<', '>', '=', '^', '~']).len();
       let (operator_text, rest) = token.split_at(operator);
       match rest.strip_prefix(['v', 'V']) {
-        Some(version) if version.starts_with(|c: char| c.is_ascii_digit()) => format!("{operator_text}{version}"),
+        Some(version) if version.starts_with(|c: char| c.is_ascii_digit()) => {
+          format!("{operator_text}{version}")
+        }
         _ => token.to_owned(),
       }
     })

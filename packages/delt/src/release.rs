@@ -27,6 +27,9 @@ pub struct Manifest {
   pub base_commit: Option<String>,
   pub packages: Vec<ReleasePackage>,
   pub requirements: Vec<Requirement>,
+  /// Changesets this release consumed, relative to the workspace root.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub changesets: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,7 +96,26 @@ impl Manifest {
       base_commit,
       packages,
       requirements: plan.requirements.clone(),
+      changesets: plan
+        .packages
+        .iter()
+        .flat_map(|package| &package.changesets)
+        .map(|changeset| portable_path(&changeset.path))
+        .collect(),
     })
+  }
+
+  /// Changesets of an installed manifest that an interrupted prepare left behind.
+  pub fn leftover_changesets(&self, project: &Project) -> Vec<PathBuf> {
+    if !self.matches_checkout(project) {
+      return Vec::new();
+    }
+    self
+      .changesets
+      .iter()
+      .map(|path| project.root().join(path))
+      .filter(|path| path.exists())
+      .collect()
   }
 
   pub fn path(&self, root: &Path) -> PathBuf {
@@ -236,11 +258,20 @@ impl Manifest {
     Ok(())
   }
 
-  /// Include the ranges that the package manager will publish from this checkout.
+  /// Check the ranges that the package manager will publish from this checkout.
+  /// Packages already in the registry are skipped, so a retry is not blocked by them.
   pub fn blockers(&self, project: &Project, registry: &mut Registry) -> Result<Vec<String>> {
-    let mut requirements = self.requirements.clone();
-    let mut blockers = Vec::new();
+    let mut pending = Vec::new();
     for item in self.packages.iter().filter(|item| !item.private) {
+      if !is_published(project, item, registry)? {
+        pending.push(item);
+      }
+    }
+    let mut requirements: Vec<Requirement> = Vec::new();
+    // Live ranges replace recorded ones. A `workspace:*` range follows the current checkout.
+    let mut checked = HashSet::new();
+    let mut blockers = Vec::new();
+    for item in &pending {
       let package = &project.workspace.packages[&item.name].package_json;
       for (kind, dependencies) in package.dependency_fields() {
         if kind == DependencyKind::Dev {
@@ -250,6 +281,7 @@ impl Manifest {
           let Some(name) = dependency_name(project, &item.name, key, spec)? else {
             continue;
           };
+          checked.insert((item.name.clone(), name.clone()));
           let dependency = &project.workspace.packages[&name].package_json;
           if dependency.private == Some(true) {
             blockers.push(format!("{} depends on private package {name}.", item.name));
@@ -275,6 +307,13 @@ impl Manifest {
             });
           }
         }
+      }
+    }
+    for requirement in &self.requirements {
+      if pending.iter().any(|item| item.name == requirement.package)
+        && !checked.contains(&(requirement.package.clone(), requirement.dependency.clone()))
+      {
+        requirements.push(requirement.clone());
       }
     }
     blockers.extend(check_requirements(project, &requirements, registry));
@@ -304,13 +343,7 @@ pub fn publish(project: &Project, manifest: &Manifest, dry_run: bool) -> Result<
       continue;
     }
     let mut operation = || -> Result<()> {
-      let directory = project.package_dir(&item.name);
-      if registry.contains(
-        directory,
-        &item.name,
-        &item.version.to_string(),
-        item.registry.as_deref(),
-      )? {
+      if is_published(project, item, &mut registry)? {
         println!("  Version already exists.");
         return Ok(());
       }
@@ -379,39 +412,81 @@ fn publish_order<'a>(project: &Project, manifest: &'a Manifest) -> Result<Vec<&'
   Ok(result)
 }
 
-fn publish_package(project: &Project, item: &ReleasePackage) -> Result<()> {
-  let directory = project.package_dir(&item.name);
+fn is_published(project: &Project, item: &ReleasePackage, registry: &mut Registry) -> Result<bool> {
+  registry.contains(
+    project.package_dir(&item.name),
+    &item.name,
+    &item.version.to_string(),
+    publish_registry(project, item)?.as_deref(),
+  )
+}
+
+/// The package manager that publishes this package.
+fn publish_manager(project: &Project, item: &ReleasePackage) -> Result<&'static str> {
   let package = &project.workspace.packages[&item.name].package_json;
   let workspace_specs = package
     .dependency_fields()
     .any(|(_, field)| field.values().any(|spec| spec.starts_with("workspace:")));
-  let mut command = if workspace_specs {
-    let manager = project
-      .workspace
-      .root_package_json
-      .extra
-      .get("packageManager")
-      .and_then(serde_json::Value::as_str)
-      .and_then(|manager| manager.split_once('@'))
-      .map(|(manager, _)| manager);
-    match manager {
-      Some("pnpm") => pnpm_publish(),
-      Some("bun") => package_manager("bun"),
-      Some("yarn") => {
-        let mut command = package_manager("yarn");
-        command.arg("npm");
-        command
-      }
-      _ if project.root().join("pnpm-workspace.yaml").exists() => pnpm_publish(),
-      _ => {
-        return Err(DeltError::Bump(format!(
-          "{} uses workspace dependencies. Configure pnpm, Bun, or Yarn as its package manager.",
-          item.name
-        )));
-      }
+  if !workspace_specs {
+    return Ok("npm");
+  }
+  let manager = project
+    .workspace
+    .root_package_json
+    .extra
+    .get("packageManager")
+    .and_then(serde_json::Value::as_str)
+    .and_then(|manager| manager.split_once('@'))
+    .map(|(manager, _)| manager);
+  match manager {
+    Some("pnpm") => Ok("pnpm"),
+    Some("bun") => Ok("bun"),
+    Some("yarn") => Ok("yarn"),
+    _ if project.root().join("pnpm-workspace.yaml").exists() => Ok("pnpm"),
+    _ => Err(DeltError::Bump(format!(
+      "{} uses workspace dependencies. Configure pnpm, Bun, or Yarn as its package manager.",
+      item.name
+    ))),
+  }
+}
+
+/// The registry that receives the package. Yarn reads its own config instead of npm's.
+fn publish_registry(project: &Project, item: &ReleasePackage) -> Result<Option<String>> {
+  if item.registry.is_some() || publish_manager(project, item)? != "yarn" {
+    return Ok(item.registry.clone());
+  }
+  for key in ["npmPublishRegistry", "npmRegistryServer"] {
+    let output = package_manager("yarn")
+      .current_dir(project.package_dir(&item.name))
+      .args(["config", "get", key])
+      .output()?;
+    if !output.status.success() {
+      return Err(command_error(
+        &format!("Could not read the Yarn {key} setting"),
+        &output,
+      ));
     }
-  } else {
-    package_manager("npm")
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if !value.is_empty() && value != "undefined" {
+      return Ok(Some(value));
+    }
+  }
+  Err(DeltError::Bump(format!(
+    "Could not resolve the Yarn publish registry for {}.",
+    item.name
+  )))
+}
+
+fn publish_package(project: &Project, item: &ReleasePackage) -> Result<()> {
+  let directory = project.package_dir(&item.name);
+  let mut command = match publish_manager(project, item)? {
+    "pnpm" => pnpm_publish(),
+    "yarn" => {
+      let mut command = package_manager("yarn");
+      command.arg("npm");
+      command
+    }
+    manager => package_manager(manager),
   };
   command
     .current_dir(directory)

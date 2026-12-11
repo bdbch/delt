@@ -329,6 +329,9 @@ async function drainReleases(options, releases) {
     } catch (error) {
       names.forEach(name => blockedPackages.add(name))
       errors.push(`Manifest ${manifest.id}: ${error.message}`)
+    } finally {
+      // The checkout was clean before draining. Drop pre-publish output so it cannot reach a release commit.
+      await run('git reset --hard --quiet && git clean -ffd --quiet', gitRoot)
     }
   }
   return { published, errors }

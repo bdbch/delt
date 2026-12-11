@@ -5,7 +5,7 @@ use super::dependencies::{
 use crate::changeset::{BumpType, Changeset, discover};
 use crate::config::{Project, Target};
 use crate::error::{DeltError, Result};
-use crate::prerelease::{needs_release, next};
+use crate::prerelease::{needs_release, next, skip_used};
 use crate::registry::Registry;
 use crate::release::Manifest;
 use crate::workspace::DependencyKind;
@@ -69,24 +69,45 @@ struct Dependency<'a> {
 
 /// Plan all active targets together so dependency changes can activate other targets.
 pub fn plan(project: &Project, history: &[Manifest], registry: &mut Registry) -> Result<Vec<Plan>> {
+  let consumed: HashSet<_> = history
+    .iter()
+    .flat_map(|manifest| manifest.leftover_changesets(project))
+    .collect();
   let mut inputs = IndexMap::new();
   let mut versions = IndexMap::new();
+  // Report a missing version only when a release needs it, so one unrelated package cannot block others.
+  let mut invalid_versions = HashMap::new();
   for (name, settings) in &project.packages {
-    let version = project.workspace.packages[name]
+    let mut changesets = discover(project.package_dir(name))?;
+    changesets.retain(|changeset| !consumed.contains(&changeset.path));
+    let bump = changesets.iter().map(|changeset| changeset.bump).max();
+    let pending = match project.workspace.packages[name]
       .package_json
       .semver_version()
-      .map_err(|error| DeltError::Version(format!("{name}: {error}")))?;
-    let changesets = discover(project.package_dir(name))?;
-    let bump = changesets.iter().map(|changeset| changeset.bump).max();
-    inputs.insert(
-      name.clone(),
-      (
-        changesets,
-        bump,
-        needs_release(&version, settings.pre_release.as_deref()),
-      ),
-    );
-    versions.insert(name.clone(), version);
+    {
+      Ok(version) => {
+        let pending = needs_release(&version, settings.pre_release.as_deref());
+        versions.insert(name.clone(), version);
+        pending
+      }
+      Err(error) => {
+        invalid_versions.insert(name.clone(), format!("{name}: {error}"));
+        false
+      }
+    };
+    inputs.insert(name.clone(), (changesets, bump, pending));
+  }
+  let version_of = |name: &str| -> Result<&Version> {
+    versions
+      .get(name)
+      .ok_or_else(|| DeltError::Version(invalid_versions[name].clone()))
+  };
+  let mut used: HashMap<&str, Vec<&Version>> = HashMap::new();
+  for package in history.iter().flat_map(|manifest| &manifest.packages) {
+    used
+      .entry(package.name.as_str())
+      .or_default()
+      .push(&package.version);
   }
   let owners: HashMap<_, _> = project
     .groups
@@ -161,26 +182,28 @@ pub fn plan(project: &Project, history: &[Manifest], registry: &mut Registry) ->
         if bump.is_none() && !group.members.iter().any(|name| inputs[name].2) {
           continue;
         }
+        let used_by = |name: &str| used.get(name).into_iter().flatten().copied();
         if group.fixed {
-          let highest = group
+          let members = group
             .members
             .iter()
-            .map(|name| &versions[name])
-            .max()
-            .expect("group members");
-          let target = next(highest, bump, tag(first))?;
-          for name in &group.members {
-            if target != versions[name] {
+            .map(|name| version_of(name))
+            .collect::<Result<Vec<_>>>()?;
+          let highest = members.iter().copied().max().expect("group members");
+          let target = skip_used(
+            next(highest, bump, tag(first))?,
+            group.members.iter().flat_map(|name| used_by(name)),
+          )?;
+          for (name, version) in group.members.iter().zip(members) {
+            if target != *version {
               planned.insert(name.clone(), (target.clone(), bump));
             }
           }
         } else {
           for name in &group.members {
             if bump.is_some() || inputs[name].2 {
-              planned.insert(
-                name.clone(),
-                (next(&versions[name], bump, tag(name))?, bump),
-              );
+              let version = skip_used(next(version_of(name)?, bump, tag(name))?, used_by(name))?;
+              planned.insert(name.clone(), (version, bump));
             }
           }
         }
