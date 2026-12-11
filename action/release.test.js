@@ -170,6 +170,54 @@ test('schedules dependency updates with their owner and detects cycles', t => {
   assert.deepEqual(cycle.check().targets.find(plan => plan.target.name === 'b').blockers, [])
 })
 
+test('recovers interrupted prepares, skips used counters, and retries partial publishes', t => {
+  const f = fixture(t)
+  f.write('package.json', { name: 'root', workspaces: ['packages/*'] })
+  f.write('packages/p/package.json', { name: 'p', version: '1.0.0', dependencies: { r: '^1.0.0' } })
+  f.write('packages/q/package.json', { name: 'q', version: '1.0.0' })
+  f.write('packages/r/package.json', { name: 'r', version: '1.0.0' })
+  f.write('packages/s/package.json', { name: 's', version: '1.0.0' })
+  f.write('packages/v/package.json', { name: 'v', private: true })
+  f.write('.delt/config.json', { configVersion: 2, packages: ['packages/*'], linked: { pair: ['p', 'q'] } })
+
+  // An unrelated package without a version does not block a scoped bump.
+  f.from(f.packageDir('r'), 'new', 'patch', '--summary', 'Fix r')
+  const changesets = path.join(f.packageDir('r'), '.delt/changesets')
+  const [name] = fs.readdirSync(changesets)
+  const content = fs.readFileSync(path.join(changesets, name), 'utf8')
+  f.command('bump', '--package', 'r')
+  assert.equal(f.read('packages/r/package.json').version, '1.0.1')
+
+  // A changeset left behind by an interrupted prepare is not applied again.
+  fs.writeFileSync(path.join(changesets, name), content)
+  assert.equal(f.check().targets.some(plan => plan.target.name === 'r'), false)
+  assert.throws(() => f.command('bump', '--package', 'r'), /No pending release for r/)
+  assert.deepEqual(fs.readdirSync(changesets), [])
+  assert.equal(f.read('packages/r/package.json').version, '1.0.1')
+
+  // Returning to a tag continues after its highest used counter.
+  f.command('pre', 'enter', 'beta', '--package', 's')
+  f.from(f.packageDir('s'), 'new', 'patch', '--summary', 'Preview s')
+  f.command('bump', '--package', 's')
+  f.command('pre', 'enter', 'rc', '--package', 's')
+  f.command('bump', '--package', 's')
+  f.command('pre', 'enter', 'beta', '--package', 's')
+  f.from(f.packageDir('s'), 'new', 'patch', '--summary', 'Preview s again')
+  f.command('bump', '--package', 's')
+  assert.equal(f.read('packages/s/package.json').version, '1.0.1-beta.2')
+
+  // A retry only checks dependencies of versions that still need publishing.
+  f.command('new', '-p', 'p:patch', '-p', 'q:patch', '--summary', 'Change the pair')
+  f.command('bump', '--group', 'pair')
+  const manifest = f.check().manifests.find(release => release.manifest.target.name === 'pair').path
+  const blockers = () => JSON.parse(f.command('check', '--json', '--manifest', manifest)).blockers
+  assert.match(blockers().join('\n'), /\br\b/)
+  f.updateRegistry(state => { state.versions.p = { '1.0.1': 'latest' } })
+  assert.deepEqual(blockers(), [])
+  f.command('release', '--manifest', manifest)
+  assert.deepEqual(f.state().attempts, ['q@1.0.1'])
+})
+
 async function githubFixture(t, f) {
   const pulls = []
   const statuses = new Map()

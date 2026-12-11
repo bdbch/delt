@@ -1,5 +1,8 @@
 'use strict'
 
+const fs = require('node:fs')
+const path = require('node:path')
+
 const targets = {
   'darwin-arm64': 'darwin-arm64',
   'darwin-x64': 'darwin-x64',
@@ -17,6 +20,8 @@ if (process.env.NAPI_RS_NATIVE_LIBRARY_PATH) {
 } else {
   const platform = `${process.platform}-${process.arch}`
   const target = platform === 'linux-x64' && isMusl() ? 'linux-x64-musl' : targets[platform]
-  if (!target) throw new Error(`Delt has no native build for ${platform}.`)
-  module.exports = require(`./delt-native.${target}.node`)
+  const file = target && path.join(__dirname, `delt-native.${target}.node`)
+  // Published packages ship no musl build. Only local musl builds provide that file.
+  if (!file || !fs.existsSync(file)) throw new Error(`Delt has no native build for ${target ?? platform}.`)
+  module.exports = require(file)
 }
