@@ -264,8 +264,14 @@ function lines(stdout) {
 }
 
 async function manifestAdded(cwd, revision, directory) {
-  const result = await run(`git diff --name-only --diff-filter=A ${revision}^ ${revision} -- ${shellQuote(directory)}`, cwd)
-  return lines(result.stdout).filter(file => file.endsWith('.json'))
+  // -z keeps Git from quoting paths with special characters.
+  const result = await run(`git diff -z --name-only --diff-filter=A ${revision}^ ${revision} -- ${shellQuote(directory)}`, cwd)
+  return result.stdout.split('\0').filter(file => file.endsWith('.json'))
+}
+
+async function manifestMatchesBase(cwd, revision, file, base) {
+  const content = await run(`git show ${shellQuote(`${revision}:${file}`)}`, cwd)
+  return JSON.parse(content.stdout).baseCommit === base
 }
 
 async function mergedReleases({ cwd, gitRoot, repository, token, base, baseBranch, branchPrefix, directory }) {
@@ -376,6 +382,8 @@ async function reconcile(options, targets) {
       await run(`git fetch --no-tags origin ${shellQuote(remoteRef)}`, cwd)
       const parent = (await run(`git rev-parse ${head}^`, cwd)).stdout.trim()
       if (parent === base) [file] = await manifestAdded(gitRoot, head, directory)
+      // A rebased release PR keeps a manifest for the old base. Regenerate it instead.
+      if (file && !(await manifestMatchesBase(gitRoot, head, file, base))) file = undefined
     }
     let body
     if (file) {

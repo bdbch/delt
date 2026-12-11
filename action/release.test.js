@@ -226,6 +226,7 @@ async function githubFixture(t, f) {
     GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
     GITHUB_REPOSITORY: fixtureRepo,
     GITHUB_TOKEN: 'fixture',
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
     'INPUT_CHECK': `'${cli}' check --json`,
     'INPUT_VERSION': `'${cli}' bump`,
     'INPUT_RELEASE': `'${cli}' release`,

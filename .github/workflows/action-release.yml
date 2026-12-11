@@ -38,6 +38,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "v$VERSION" -m "Release GitHub Action v$VERSION"
           git push origin "v$VERSION"
+          # Prereleases keep their exact tag but must not move the stable major alias.
+          if [[ "$VERSION" == *-* ]]; then
+            exit 0
+          fi
           MAJOR="v${VERSION%%.*}"
           git tag -fa "$MAJOR" -m "Update GitHub Action $MAJOR" "v$VERSION"
           git push origin "$MAJOR" --force
