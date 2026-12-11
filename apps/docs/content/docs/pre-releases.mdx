@@ -24,4 +24,6 @@ delt bump --package @acme/ui --dry-run
 
 Exiting pre-release mode schedules a release even when there are no pending changesets. Without a changeset, `1.3.0-beta.2` promotes to `1.3.0`. With a pending minor changeset, it releases as `1.4.0` and consumes the changeset.
 
+The stable changelog entry lists the changes from every earlier pre-release of that version. Delt reads them from the package's `CHANGELOG.md`, so this needs package changelogs.
+
 The release manifest records the npm tag. Delt publishes a beta under `beta` and a stable version under `latest`.

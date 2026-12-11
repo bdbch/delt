@@ -9,6 +9,7 @@ mod config;
 mod error;
 mod migration;
 mod prerelease;
+mod prerelease_changelog;
 mod registry;
 mod release;
 mod transaction;

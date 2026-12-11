@@ -1,4 +1,4 @@
-use super::plan::Plan;
+use super::plan::{Plan, PlannedPackage};
 use crate::changelog::{
   ChangelogEntry, generate_changelog_section, generate_global_changelog_section,
   group_changes_by_type, prepend_section,
@@ -6,9 +6,12 @@ use crate::changelog::{
 use crate::changeset::{BumpType, discover};
 use crate::config::{Project, json_bytes};
 use crate::error::{DeltError, Result};
+use crate::prerelease::base;
+use crate::prerelease_changelog::prerelease_changes;
 use crate::release::Manifest;
 use crate::transaction::{Transaction, read_optional};
 use crate::workspace::PackageJson;
+use indexmap::IndexMap;
 use std::path::PathBuf;
 
 /// Prepare the files and immutable manifest for one release target.
@@ -81,12 +84,16 @@ pub fn apply(project: &Project, plan: &Plan) -> Result<PathBuf> {
       .iter()
       .map(|changeset| (changeset.body.as_str(), changeset.bump))
       .collect();
-    let mut changes = group_changes_by_type(&summaries);
+    let mut changes = promoted_changes(&directory.join("CHANGELOG.md"), package)?;
+    for (bump, items) in group_changes_by_type(&summaries) {
+      changes.entry(bump).or_default().extend(items);
+    }
+    let nothing_changed = changes.values().all(Vec::is_empty) && package.reasons.is_empty();
     let reason = changes
       .entry(package.bump.unwrap_or(BumpType::Patch))
       .or_default();
     reason.extend(package.reasons.iter().cloned());
-    if summaries.is_empty() && reason.is_empty() {
+    if nothing_changed {
       let description = if package.bump.is_none() && package.version.pre.is_empty() {
         format!("Promote {} to stable.", package.old_version)
       } else if package.bump.is_none() {
@@ -143,6 +150,19 @@ pub fn apply(project: &Project, plan: &Plan) -> Result<PathBuf> {
   }
   transaction.commit()?;
   Ok(path)
+}
+
+/// Changes from earlier pre-releases when this release promotes a pre-release to stable.
+fn promoted_changes(
+  changelog: &std::path::Path,
+  package: &PlannedPackage,
+) -> Result<IndexMap<BumpType, Vec<String>>> {
+  if package.old_version.pre.is_empty() || !package.version.pre.is_empty() {
+    return Ok(IndexMap::new());
+  }
+  let content =
+    String::from_utf8_lossy(&read_optional(changelog)?.unwrap_or_default()).into_owned();
+  Ok(prerelease_changes(&content, &base(&package.old_version)))
 }
 
 fn changelog(path: &std::path::Path, section: &str) -> Result<String> {
