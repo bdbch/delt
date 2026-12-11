@@ -76,7 +76,7 @@ function workspace(f, options = {}) {
     '-p', '@fixture/g:patch', '--summary', 'Support previews')
 }
 
-test('writes package-owned changesets and prepares scoped releases', t => {
+test('writes root changesets and prepares scoped releases', t => {
   const f = fixture(t)
   workspace(f)
   f.from(f.packageDir('f'), 'new', 'patch', '--summary', 'Fix preview')
@@ -89,7 +89,10 @@ test('writes package-owned changesets and prepares scoped releases', t => {
   f.command('bump', '--package', '@fixture/f')
   assert.equal(f.read('packages/f/package.json').version, '1.1.0-beta.1')
   assert.equal(f.read('packages/a/package.json').version, '1.0.0')
-  assert.deepEqual(fs.readdirSync(path.join(f.packageDir('f'), '.delt/changesets')), [])
+  assert.equal(fs.existsSync(path.join(f.root, '.delt/changesets/fix-preview.md')), false)
+  const remaining = fs.readFileSync(path.join(f.root, '.delt/changesets/support-previews.md'), 'utf8')
+  assert.doesNotMatch(remaining, /@fixture\/f/)
+  assert.match(remaining, /@fixture\/a/)
   assert.match(fs.readFileSync(path.join(f.packageDir('f'), 'CHANGELOG.md'), 'utf8'), /Support previews[\s\S]*Fix preview/)
   f.from(f.packageDir('f'), 'new', 'major', '--summary', 'Revise preview')
   f.command('bump', '--package', '@fixture/f')
@@ -136,15 +139,12 @@ test('initializes a single package and migrates legacy changesets and counters',
   legacy.write('.delt/config.json', { preMode: [{ tag: 'beta', packages: ['a'] }] })
   legacy.write('.delt/pre.json', { pre_versions: { a: { tag: 'beta', count: 2 } } })
   legacy.write('.delt/mixed.md', '---\na: patch\nb: major\n---\n\nKeep this text.\n\nDetails.\n')
-  legacy.write('.delt/releaseplan.txt', 'a\n')
-  assert.throws(() => legacy.command('migrate'), /Publish or discard/)
-  fs.unlinkSync(path.join(legacy.root, '.delt/releaseplan.txt'))
-  assert.match(legacy.command('migrate', '--dry-run'), /packages\/a\/\.delt\/changesets\/mixed.md/)
+  assert.match(legacy.command('migrate', '--dry-run'), /\.delt\/changesets\/mixed\.md/)
   assert.equal(legacy.read('.delt/config.json').configVersion, undefined)
   legacy.command('migrate')
   assert.deepEqual(legacy.check().targets.map(plan => plan.packages[0].version), ['1.2.0-beta.3', '2.0.0'])
-  assert.equal(fs.readFileSync(path.join(legacy.packageDir('a'), '.delt/changesets/mixed.md'), 'utf8'),
-    '---\nbump: patch\n---\n\nKeep this text.\n\nDetails.\n')
+  assert.equal(fs.readFileSync(path.join(legacy.root, '.delt/changesets/mixed.md'), 'utf8'),
+    '---\n"a": patch\n"b": major\n---\n\nKeep this text.\n\nDetails.\n')
 })
 
 test('schedules dependency updates with their owner and detects cycles', t => {
@@ -182,7 +182,7 @@ test('recovers interrupted prepares, skips used counters, and retries partial pu
 
   // An unrelated package without a version does not block a scoped bump.
   f.from(f.packageDir('r'), 'new', 'patch', '--summary', 'Fix r')
-  const changesets = path.join(f.packageDir('r'), '.delt/changesets')
+  const changesets = path.join(f.root, '.delt/changesets')
   const [name] = fs.readdirSync(changesets)
   const content = fs.readFileSync(path.join(changesets, name), 'utf8')
   f.command('bump', '--package', 'r')
@@ -314,7 +314,7 @@ test('Action reconciles four release PRs and resumes merged manifests in order',
   assert.equal(github.statuses.get(github.find('ui').head.sha).state, 'failure')
   assert.match(github.find('ui').body, /Publish core first/)
   const regularPr = { number: 10, head: { ref: 'feature', sha: 'feature-sha', repo: { full_name: 'fork/fixture' } } }
-  await github.checkPull(regularPr, [{ filename: 'packages/a/.delt/changesets/new.md' }])
+  await github.checkPull(regularPr, [{ filename: '.delt/changesets/new.md' }])
   assert.equal(github.statuses.get(regularPr.head.sha).state, 'success')
   await github.checkPull(regularPr, [{ filename: '.delt/releases/manifest.json' }])
   assert.equal(github.statuses.get(regularPr.head.sha).state, 'failure')

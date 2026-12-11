@@ -3,12 +3,14 @@ use crate::changelog::{
   ChangelogEntry, generate_changelog_section, generate_global_changelog_section,
   group_changes_by_type, prepend_section,
 };
-use crate::changeset::{BumpType, discover};
+use crate::changeset::{BumpType, discover, render};
 use crate::config::{Project, json_bytes};
 use crate::error::{DeltError, Result};
 use crate::release::Manifest;
 use crate::transaction::{Transaction, read_optional};
 use crate::workspace::PackageJson;
+use indexmap::IndexMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 /// Prepare the files and immutable manifest for one release target.
@@ -125,20 +127,52 @@ pub fn apply(project: &Project, plan: &Plan) -> Result<PathBuf> {
     )));
   }
   transaction.write(path.clone(), json_bytes(&manifest)?);
+  let solo_package = project
+    .workspace
+    .is_solo()
+    .then(|| project.packages.keys().next().map(String::as_str))
+    .flatten();
+  let current: HashMap<_, _> = discover(project.root(), solo_package)?
+    .into_iter()
+    .map(|file| (file.path.clone(), file))
+    .collect();
+  let consumed_packages: HashSet<&str> = plan
+    .packages
+    .iter()
+    .map(|package| package.name.as_str())
+    .collect();
+  let mut touched_files = HashSet::new();
   for package in &plan.packages {
-    let current = discover(project.package_dir(&package.name))?;
     for changeset in &package.changesets {
       let path = project.root().join(&changeset.path);
+      let Some(file) = current.get(&path) else {
+        return Err(DeltError::Bump(format!(
+          "{} changed while preparing the release. Run the command again.",
+          path.display()
+        )));
+      };
       // An editor may change a changeset while planning waits for npm.
-      if !current.iter().any(|found| {
-        found.path == path && found.bump == changeset.bump && found.body == changeset.body
-      }) {
+      if file.entries.get(&package.name) != Some(&changeset.bump) || file.body != changeset.body {
         return Err(DeltError::Bump(format!(
           "{} changed while preparing the release. Run the command again.",
           path.display()
         )));
       }
+      touched_files.insert(path);
+    }
+  }
+  for path in touched_files {
+    let file = &current[&path];
+    let remaining: IndexMap<String, BumpType> = file
+      .entries
+      .iter()
+      .filter(|(name, _)| !consumed_packages.contains(name.as_str()))
+      .map(|(name, bump)| (name.clone(), *bump))
+      .collect();
+    if remaining.is_empty() {
       transaction.remove(path);
+    } else {
+      transaction.write(path, render(&remaining, &format!("\n{}\n", file.body)));
     }
   }
   transaction.commit()?;

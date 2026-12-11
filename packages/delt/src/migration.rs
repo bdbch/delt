@@ -91,13 +91,6 @@ pub fn migrate(cwd: &Path, dry_run: bool) -> Result<()> {
   } else {
     parent.join(candidate)
   };
-  let prepared = release_dir.join("releaseplan.txt");
-  if prepared.exists() {
-    return Err(config_error(
-      &prepared,
-      "Publish or discard this prepared release with Delt v1 before migrating.",
-    ));
-  }
   if release_dir.exists()
     && !release_dir
       .canonicalize()?
@@ -215,17 +208,18 @@ pub fn migrate(cwd: &Path, dry_run: bool) -> Result<()> {
         "Expected package bumps and changelog text.",
       ));
     }
-    for (name, bump) in entries {
-      if !project.packages.contains_key(&name) {
+    for name in entries.keys() {
+      if !project.packages.contains_key(name) {
         return Err(config_error(&file, format!("Unknown package {name}.")));
       }
-      let destination = project
-        .package_dir(&name)
-        .join(crate::changeset::CHANGESETS_DIR)
-        .join(file.file_name().expect("changeset filename"));
-      write_new(&mut transaction, destination, render(bump, body))?;
     }
-    transaction.remove(file);
+    let destination = root
+      .join(crate::changeset::CHANGESETS_DIR)
+      .join(file.file_name().expect("changeset filename"));
+    if destination != file {
+      write_new(&mut transaction, destination, render(&entries, body))?;
+      transaction.remove(file);
+    }
   }
   let new_path = root.join(CONFIG_PATH);
   if path != new_path {

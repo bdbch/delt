@@ -1,4 +1,5 @@
 use crate::error::{DeltError, Result};
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -48,10 +49,18 @@ pub struct Changeset {
   pub body: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct ChangesetFile {
+  pub path: PathBuf,
+  pub entries: IndexMap<String, BumpType>,
+  pub body: String,
+}
+
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Frontmatter {
-  bump: BumpType,
+#[serde(untagged)]
+enum Frontmatter {
+  Packages(IndexMap<String, BumpType>),
+  Solo { bump: BumpType },
 }
 
 pub fn split_frontmatter(content: &str) -> Option<(&str, &str)> {
@@ -69,9 +78,9 @@ pub fn split_frontmatter(content: &str) -> Option<(&str, &str)> {
   None
 }
 
-/// Read package-owned changesets in filename order.
-pub fn discover(directory: &Path) -> Result<Vec<Changeset>> {
-  markdown_files(&directory.join(CHANGESETS_DIR))?
+/// Read root-level changesets in filename order.
+pub fn discover(root: &Path, solo_package: Option<&str>) -> Result<Vec<ChangesetFile>> {
+  markdown_files(&root.join(CHANGESETS_DIR))?
     .into_iter()
     .map(|path| {
       let invalid =
@@ -81,12 +90,23 @@ pub fn discover(directory: &Path) -> Result<Vec<Changeset>> {
         split_frontmatter(&content).ok_or_else(|| invalid("Expected YAML frontmatter."))?;
       let data: Frontmatter =
         serde_yaml::from_str(yaml).map_err(|error| invalid(&error.to_string()))?;
+      let entries = match data {
+        Frontmatter::Packages(entries) => entries,
+        Frontmatter::Solo { bump } => {
+          let name = solo_package
+            .ok_or_else(|| invalid("Specify package bumps in a monorepo changeset."))?;
+          IndexMap::from([(name.to_owned(), bump)])
+        }
+      };
+      if entries.is_empty() {
+        return Err(invalid("Expected at least one package bump."));
+      }
       if body.trim().is_empty() {
         return Err(invalid("Expected changelog text."));
       }
-      Ok(Changeset {
+      Ok(ChangesetFile {
         path,
-        bump: data.bump,
+        entries,
         body: body.trim().into(),
       })
     })
@@ -124,12 +144,18 @@ pub fn markdown_files(directory: &Path) -> Result<Vec<PathBuf>> {
   Ok(files)
 }
 
-pub fn render(bump: BumpType, body: &str) -> String {
-  format!("---\nbump: {bump}\n---\n{body}")
+pub fn render(entries: &IndexMap<String, BumpType>, body: &str) -> String {
+  let mut frontmatter = String::from("---\n");
+  for (name, bump) in entries {
+    frontmatter.push_str(&format!("{name:?}: {bump}\n"));
+  }
+  frontmatter.push_str("---\n");
+  frontmatter.push_str(body);
+  frontmatter
 }
 
-pub fn create(directory: &Path, bump: BumpType, body: &str) -> Result<PathBuf> {
-  let directory = directory.join(CHANGESETS_DIR);
+pub fn create(root: &Path, entries: &IndexMap<String, BumpType>, body: &str) -> Result<PathBuf> {
+  let directory = root.join(CHANGESETS_DIR);
   fs::create_dir_all(&directory)?;
   let mut slug = body
     .trim()
@@ -155,7 +181,8 @@ pub fn create(directory: &Path, bump: BumpType, body: &str) -> Result<PathBuf> {
     let path = directory.join(filename);
     match OpenOptions::new().write(true).create_new(true).open(&path) {
       Ok(mut file) => {
-        if let Err(error) = file.write_all(render(bump, &format!("\n{}\n", body.trim())).as_bytes())
+        if let Err(error) =
+          file.write_all(render(entries, &format!("\n{}\n", body.trim())).as_bytes())
         {
           let _ = fs::remove_file(&path);
           return Err(error.into());

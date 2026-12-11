@@ -73,13 +73,36 @@ pub fn plan(project: &Project, history: &[Manifest], registry: &mut Registry) ->
     .iter()
     .flat_map(|manifest| manifest.leftover_changesets(project))
     .collect();
+  let solo_package = project
+    .workspace
+    .is_solo()
+    .then(|| project.packages.keys().next().map(String::as_str))
+    .flatten();
+  let mut by_package: HashMap<String, Vec<Changeset>> = HashMap::new();
+  for file in discover(project.root(), solo_package)? {
+    if consumed.contains(&file.path) {
+      continue;
+    }
+    for (package, bump) in file.entries {
+      if !project.packages.contains_key(&package) {
+        return Err(DeltError::ReleaseFile(format!(
+          "{}: Unknown managed package {package:?}.",
+          file.path.display()
+        )));
+      }
+      by_package.entry(package).or_default().push(Changeset {
+        path: file.path.clone(),
+        bump,
+        body: file.body.clone(),
+      });
+    }
+  }
   let mut inputs = IndexMap::new();
   let mut versions = IndexMap::new();
   // Report a missing version only when a release needs it, so one unrelated package cannot block others.
   let mut invalid_versions = HashMap::new();
   for (name, settings) in &project.packages {
-    let mut changesets = discover(project.package_dir(name))?;
-    changesets.retain(|changeset| !consumed.contains(&changeset.path));
+    let changesets = by_package.remove(name).unwrap_or_default();
     let bump = changesets.iter().map(|changeset| changeset.bump).max();
     let pending = match project.workspace.packages[name]
       .package_json
