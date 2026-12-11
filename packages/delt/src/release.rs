@@ -148,11 +148,18 @@ impl Manifest {
     if !self.matches_checkout(project) || self.receipt_path(project.root()).exists() {
       return Vec::new();
     }
-    let allowed_dirs: Vec<PathBuf> = self
+    let allowed_dirs: Vec<(PathBuf, PathBuf)> = self
       .packages
       .iter()
       .filter_map(|item| project.workspace.packages.get(&item.name))
-      .map(|pkg| pkg.dir.join(CHANGESETS_DIR))
+      .filter_map(|pkg| {
+        let dir = pkg.dir.join(CHANGESETS_DIR);
+        let canonical_pkg = pkg.dir.canonicalize().ok()?;
+        let canonical_dir = dir.canonicalize().ok()?;
+        (fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir())
+          && canonical_dir.starts_with(&canonical_pkg))
+        .then_some((dir, canonical_pkg))
+      })
       .collect();
     self
       .changesets
@@ -166,9 +173,13 @@ impl Manifest {
           return None;
         }
         let path = project.root().join(rel);
-        let in_allowed_dir = path
-          .parent()
-          .is_some_and(|parent| allowed_dirs.iter().any(|dir| dir == parent));
+        let parent = path.parent()?;
+        let in_allowed_dir = allowed_dirs.iter().any(|(dir, canonical_pkg)| {
+          dir == parent
+            && parent
+              .canonicalize()
+              .is_ok_and(|resolved| resolved.starts_with(canonical_pkg))
+        });
         if !in_allowed_dir
           || path.extension().is_none_or(|ext| ext != "md")
           || path.file_name().is_none_or(|name| name == "README.md")
@@ -656,5 +667,53 @@ mod tests {
 
     let leftovers = manifest.leftover_changesets(&project);
     assert_eq!(leftovers, vec![root.join(".delt/changesets/same.md")]);
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn leftover_changesets_ignores_symlinked_changesets_dir() {
+    use std::os::unix::fs::symlink;
+
+    let outside = tempdir().unwrap();
+    fs::write(outside.path().join("external.md"), "keep").unwrap();
+
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join(".delt")).unwrap();
+    fs::write(
+      root.join("package.json"),
+      r#"{"name":"solo","version":"1.0.1"}"#,
+    )
+    .unwrap();
+    fs::write(root.join(".delt/config.json"), r#"{"configVersion":2}"#).unwrap();
+    symlink(outside.path(), root.join(".delt/changesets")).unwrap();
+
+    let project = Project::load(root).unwrap();
+    let manifest = Manifest {
+      manifest_version: 1,
+      id: "00000000000000000000000000000001-00000002".into(),
+      target: Target {
+        kind: TargetKind::Package,
+        name: "solo".into(),
+      },
+      base_commit: None,
+      packages: vec![ReleasePackage {
+        name: "solo".into(),
+        path: ".".into(),
+        old_version: Version::parse("1.0.0").unwrap(),
+        version: Version::parse("1.0.1").unwrap(),
+        bump: Some(BumpType::Patch),
+        tag: "latest".into(),
+        private: false,
+        registry: None,
+        access: "public".into(),
+      }],
+      requirements: Vec::new(),
+      changesets: vec![RecordedChangeset::Path(
+        ".delt/changesets/external.md".into(),
+      )],
+    };
+
+    assert!(manifest.leftover_changesets(&project).is_empty());
   }
 }

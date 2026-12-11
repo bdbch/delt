@@ -73,6 +73,9 @@ pub fn should_update(policy: InternalDepUpdate, bump: BumpType) -> bool {
 
 pub fn updated_range(spec: &str, old: &Version, new: &Version) -> String {
   let (prefix, range) = alias(spec);
+  if spec.starts_with("npm:") && range.is_none() {
+    return spec.to_owned();
+  }
   match range {
     Some(range) => format!("{prefix}{}", compute_new_range(range, old, new)),
     None => compute_new_range(spec, old, new),
@@ -261,7 +264,12 @@ mod tests {
   #[test]
   fn resolves_versionless_npm_alias_to_latest() {
     let version = Version::parse("1.0.0").unwrap();
+    let next = Version::parse("1.0.1").unwrap();
     assert_eq!(published_range("npm:external", &version), "latest");
     assert_eq!(published_range("npm:external@^1.0.0", &version), "^1.0.0");
+    assert_eq!(
+      updated_range("npm:lib-1.0.0", &version, &next),
+      "npm:lib-1.0.0"
+    );
   }
 }
