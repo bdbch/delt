@@ -329,6 +329,15 @@ impl Project {
     &self.workspace.root
   }
 
+  /// The only package in a single-package repository, used to read `bump:` shorthand.
+  pub fn solo_package(&self) -> Option<&str> {
+    self
+      .workspace
+      .is_solo()
+      .then(|| self.packages.keys().next().map(String::as_str))
+      .flatten()
+  }
+
   pub fn package_dir(&self, name: &str) -> &Path {
     &self.workspace.packages[name].dir
   }

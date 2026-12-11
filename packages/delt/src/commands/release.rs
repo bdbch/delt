@@ -1,8 +1,9 @@
 use crate::bump::{apply, plan};
+use crate::changeset::{discover, render};
 use crate::config::{Project, Target, TargetKind};
 use crate::error::{DeltError, Result};
 use crate::registry::Registry;
-use crate::release::{Manifest, publish};
+use crate::release::{Manifest, interrupted_entries, publish};
 use crate::transaction::{Transaction, lock};
 use crate::workspace::find_workspace_root;
 use inquire::Select;
@@ -160,16 +161,25 @@ pub fn release(cwd: &Path, path: Option<&Path>, dry_run: bool) -> Result<()> {
 
 /// Remove changesets that an interrupted `delt bump` installed a manifest for but did not delete.
 fn finish_interrupted(history: &[Manifest], project: &Project) -> Result<()> {
+  let consumed = interrupted_entries(history, project);
+  if consumed.is_empty() {
+    return Ok(());
+  }
   let mut transaction = Transaction::default();
-  for path in history
-    .iter()
-    .flat_map(|manifest| manifest.leftover_changesets(project))
-  {
+  for file in discover(project.root(), project.solo_package())? {
+    let Some(packages) = consumed.get(&file.path) else {
+      continue;
+    };
     println!(
-      "Removing {} from an interrupted prepare.",
-      relative_path(project, &path).display()
+      "Cleaning {} after an interrupted prepare.",
+      relative_path(project, &file.path).display()
     );
-    transaction.remove(path);
+    let remaining = file.without(packages);
+    if remaining.is_empty() {
+      transaction.remove(file.path);
+    } else {
+      transaction.write(file.path, render(&remaining, &format!("\n{}\n", file.body)));
+    }
   }
   transaction.commit()
 }

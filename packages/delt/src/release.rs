@@ -15,6 +15,25 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Map each changeset left behind by an interrupted prepare to the packages its manifest released.
+pub fn interrupted_entries<'a>(
+  history: &'a [Manifest],
+  project: &Project,
+) -> HashMap<PathBuf, HashSet<&'a str>> {
+  let mut consumed: HashMap<PathBuf, HashSet<&str>> = HashMap::new();
+  for manifest in history {
+    for path in manifest.leftover_changesets(project) {
+      consumed.entry(path).or_default().extend(
+        manifest
+          .packages
+          .iter()
+          .map(|package| package.name.as_str()),
+      );
+    }
+  }
+  consumed
+}
+
 pub const MANIFEST_DIR: &str = ".delt/releases";
 pub const RECEIPT_DIR: &str = ".delt/published";
 

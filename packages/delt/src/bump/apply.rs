@@ -9,7 +9,6 @@ use crate::error::{DeltError, Result};
 use crate::release::Manifest;
 use crate::transaction::{Transaction, read_optional};
 use crate::workspace::PackageJson;
-use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -127,21 +126,12 @@ pub fn apply(project: &Project, plan: &Plan) -> Result<PathBuf> {
     )));
   }
   transaction.write(path.clone(), json_bytes(&manifest)?);
-  let solo_package = project
-    .workspace
-    .is_solo()
-    .then(|| project.packages.keys().next().map(String::as_str))
-    .flatten();
-  let current: HashMap<_, _> = discover(project.root(), solo_package)?
+  let current: HashMap<_, _> = discover(project.root(), project.solo_package())?
     .into_iter()
     .map(|file| (file.path.clone(), file))
     .collect();
-  let consumed_packages: HashSet<&str> = plan
-    .packages
-    .iter()
-    .map(|package| package.name.as_str())
-    .collect();
-  let mut touched_files = HashSet::new();
+  // Remove only entries checked against this plan, so an entry added during planning survives.
+  let mut consumed: HashMap<PathBuf, HashSet<&str>> = HashMap::new();
   for package in &plan.packages {
     for changeset in &package.changesets {
       let path = project.root().join(&changeset.path);
@@ -158,17 +148,12 @@ pub fn apply(project: &Project, plan: &Plan) -> Result<PathBuf> {
           path.display()
         )));
       }
-      touched_files.insert(path);
+      consumed.entry(path).or_default().insert(&package.name);
     }
   }
-  for path in touched_files {
+  for (path, packages) in consumed {
     let file = &current[&path];
-    let remaining: IndexMap<String, BumpType> = file
-      .entries
-      .iter()
-      .filter(|(name, _)| !consumed_packages.contains(name.as_str()))
-      .map(|(name, bump)| (name.clone(), *bump))
-      .collect();
+    let remaining = file.without(&packages);
     if remaining.is_empty() {
       transaction.remove(path);
     } else {

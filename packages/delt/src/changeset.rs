@@ -1,6 +1,7 @@
 use crate::error::{DeltError, Result};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -56,19 +57,31 @@ pub struct ChangesetFile {
   pub body: String,
 }
 
-// Untagged variants match in order. `Solo` must come first, or `bump: patch`
-// parses as a package named "bump".
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum Frontmatter {
-  Solo(SoloFrontmatter),
-  Packages(IndexMap<String, BumpType>),
+impl ChangesetFile {
+  /// Entries left after the given packages consume theirs.
+  pub fn without(&self, packages: &HashSet<&str>) -> IndexMap<String, BumpType> {
+    self
+      .entries
+      .iter()
+      .filter(|(name, _)| !packages.contains(name.as_str()))
+      .map(|(name, bump)| (name.clone(), *bump))
+      .collect()
+  }
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SoloFrontmatter {
-  bump: BumpType,
+/// Read frontmatter entries. `bump: <type>` is solo shorthand only in a single-package repository,
+/// so a monorepo package named "bump" stays readable.
+fn parse_entries(
+  yaml: &str,
+  solo_package: Option<&str>,
+) -> serde_yaml::Result<IndexMap<String, BumpType>> {
+  let entries: IndexMap<String, BumpType> = serde_yaml::from_str(yaml)?;
+  match (solo_package, entries.get("bump")) {
+    (Some(name), Some(bump)) if entries.len() == 1 => {
+      Ok(IndexMap::from([(name.to_owned(), *bump)]))
+    }
+    _ => Ok(entries),
+  }
 }
 
 pub fn split_frontmatter(content: &str) -> Option<(&str, &str)> {
@@ -96,16 +109,8 @@ pub fn discover(root: &Path, solo_package: Option<&str>) -> Result<Vec<Changeset
       let content = fs::read_to_string(&path).map_err(|error| invalid(&error.to_string()))?;
       let (yaml, body) =
         split_frontmatter(&content).ok_or_else(|| invalid("Expected YAML frontmatter."))?;
-      let data: Frontmatter =
-        serde_yaml::from_str(yaml).map_err(|error| invalid(&error.to_string()))?;
-      let entries = match data {
-        Frontmatter::Packages(entries) => entries,
-        Frontmatter::Solo(SoloFrontmatter { bump }) => {
-          let name = solo_package
-            .ok_or_else(|| invalid("Specify package bumps in a monorepo changeset."))?;
-          IndexMap::from([(name.to_owned(), bump)])
-        }
-      };
+      let entries =
+        parse_entries(yaml, solo_package).map_err(|error| invalid(&error.to_string()))?;
       if entries.is_empty() {
         return Err(invalid("Expected at least one package bump."));
       }
@@ -209,22 +214,36 @@ mod tests {
   use super::*;
 
   #[test]
-  fn parses_solo_frontmatter() {
-    let data: Frontmatter = serde_yaml::from_str("bump: patch\n").unwrap();
-    assert!(matches!(
-      data,
-      Frontmatter::Solo(SoloFrontmatter {
-        bump: BumpType::Patch
-      })
-    ));
+  fn reads_solo_shorthand() {
+    let entries = parse_entries(
+      "bump: patch
+",
+      Some("solo"),
+    )
+    .unwrap();
+    assert_eq!(entries, IndexMap::from([("solo".into(), BumpType::Patch)]));
   }
 
   #[test]
-  fn parses_package_frontmatter() {
-    let data: Frontmatter = serde_yaml::from_str("\"a\": patch\nbump: major\n").unwrap();
-    let Frontmatter::Packages(entries) = data else {
-      panic!("expected package entries");
-    };
+  fn reads_package_named_bump_in_monorepo() {
+    let entries = parse_entries(
+      "\"bump\": patch
+",
+      None,
+    )
+    .unwrap();
+    assert_eq!(entries, IndexMap::from([("bump".into(), BumpType::Patch)]));
+  }
+
+  #[test]
+  fn reads_package_entries() {
+    let entries = parse_entries(
+      "\"a\": patch
+bump: major
+",
+      None,
+    )
+    .unwrap();
     assert_eq!(entries.len(), 2);
   }
 }

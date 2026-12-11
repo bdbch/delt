@@ -91,6 +91,13 @@ pub fn migrate(cwd: &Path, dry_run: bool) -> Result<()> {
   } else {
     parent.join(candidate)
   };
+  let prepared = release_dir.join("releaseplan.txt");
+  if prepared.exists() {
+    return Err(config_error(
+      &prepared,
+      "Publish or discard this prepared release with Delt v1 before migrating.",
+    ));
+  }
   if release_dir.exists()
     && !release_dir
       .canonicalize()?

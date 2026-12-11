@@ -7,7 +7,7 @@ use crate::config::{Project, Target};
 use crate::error::{DeltError, Result};
 use crate::prerelease::{needs_release, next, skip_used};
 use crate::registry::Registry;
-use crate::release::Manifest;
+use crate::release::{Manifest, interrupted_entries};
 use crate::workspace::DependencyKind;
 use indexmap::IndexMap;
 use semver::Version;
@@ -69,21 +69,14 @@ struct Dependency<'a> {
 
 /// Plan all active targets together so dependency changes can activate other targets.
 pub fn plan(project: &Project, history: &[Manifest], registry: &mut Registry) -> Result<Vec<Plan>> {
-  let consumed: HashSet<_> = history
-    .iter()
-    .flat_map(|manifest| manifest.leftover_changesets(project))
-    .collect();
-  let solo_package = project
-    .workspace
-    .is_solo()
-    .then(|| project.packages.keys().next().map(String::as_str))
-    .flatten();
+  let consumed = interrupted_entries(history, project);
   let mut by_package: HashMap<String, Vec<Changeset>> = HashMap::new();
-  for file in discover(project.root(), solo_package)? {
-    if consumed.contains(&file.path) {
-      continue;
-    }
-    for (package, bump) in file.entries {
+  for file in discover(project.root(), project.solo_package())? {
+    let entries = match consumed.get(&file.path) {
+      Some(packages) => file.without(packages),
+      None => file.entries.clone(),
+    };
+    for (package, bump) in entries {
       if !project.packages.contains_key(&package) {
         return Err(DeltError::ReleaseFile(format!(
           "{}: Unknown managed package {package:?}.",
